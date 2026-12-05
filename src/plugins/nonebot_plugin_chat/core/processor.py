@@ -63,6 +63,10 @@ if TYPE_CHECKING:
 
 
 class MessageProcessor:
+    # 已发送消息的 Token 退还记录最多保留多少条：撤回是一次很快的操作，
+    # 没必要为整天发过的消息一直留着记录。
+    SENT_MESSAGE_REFUND_LIMIT = 200
+
     def __init__(self, session: "BaseSession"):
         # Chat 主模型支持图像（多模态）：图片直接嵌入上下文，不再生成 VLM 描述。
         # 关闭时回退为「VLM 描述图片 + query_image 按需追问」的方案。
@@ -98,6 +102,10 @@ class MessageProcessor:
         # 被 @ / 重要事件触发的那一轮：首条不超过此长度的消息不计费，即使 Token 为负也放行
         self.IMPORTANT_FREE_REPLY_CHARS = 100
         self.important_turn_quota = False
+        # 已发送消息实际消耗的 Token（消息 ID -> 退还量），供 delete_message 撤回时退还。
+        # 记录的是「实际扣掉的量」而不是名义花费：Token 池有下限，从 -2 再发长消息
+        # 实际并没有多扣 Token，按名义花费退还等于凭空造 Token。
+        self.sent_message_refunds: dict[str, float] = {}
         # Unlimited tokens 相关属性
         self.unlimited_tokens_remaining = 0
         self.unlimited_tokens_active = False
@@ -656,6 +664,9 @@ class MessageProcessor:
             self.session.last_activate = datetime.now()
             self.consecutive_message_count += 1
             await self._record_sent_message(message_content, streamed_message_id)
+            # 流式消息在分片发送阶段就发出去了，没有走 _deliver_message 的计费，
+            # 撤回时没有 Token 可退（退还量为 0），但仍然允许撤回。
+            self._remember_sent_message(streamed_message_id, 0.0)
             self._record_reply_timing(reply_message_id)
             return await self.session.text(
                 "message.sent_streamed",
@@ -703,6 +714,60 @@ class MessageProcessor:
             + pending_notes_text
             + (await self.session.text("message.enhanced", message_content) if enhanced else "")
         )
+
+    async def delete_message(self, message_id: str) -> str:
+        """撤回自己刚刚发出的一条消息，并退还它实际消耗的 Token
+
+        说错话时应该撤回重发，而不是再补一条更正：撤回后这条消息既不会留在平台上，
+        也不会留在会话的展示记录里。只能撤回本会话中自己发送的消息（消息 ID 来自
+        ``send_message`` 的返回值）。
+
+        Args:
+            message_id: 要撤回的消息 ID
+
+        Returns:
+            操作结果
+        """
+        message_id = str(message_id).strip()
+        sent_message = self.openai_messages.context.find_sent_message(message_id)
+        refund = self.sent_message_refunds.get(message_id)
+        if sent_message is None and refund is None:
+            return await self.session.text("message.delete_not_found")
+
+        try:
+            deleted = await self._delete_platform_message(message_id)
+        except Exception as e:
+            logger.exception(f"[Chat] 撤回消息 {message_id} 失败: {e}")
+            return await self.session.text("message.delete_error", str(e))
+        if not deleted:
+            return await self.session.text("message.delete_failed")
+
+        self.sent_message_refunds.pop(message_id, None)
+        if refund:
+            self.token_bucket.add(refund)
+        await self.openai_messages.remove_sent_message(message_id)
+
+        result = await self.session.text("message.deleted")
+        if refund:
+            result += await self.session.text(
+                "message.delete_refunded", round(refund, 2), round(self.token_bucket.get(), 2)
+            )
+        return result
+
+    async def _delete_platform_message(self, message_id: str) -> bool:
+        """调用平台接口删除一条消息；当前适配器不支持时返回 ``False``"""
+        bot = self.session.bot
+        if isinstance(bot, OB11Bot):
+            await bot.delete_msg(message_id=int(message_id))
+            return True
+        if isinstance(bot, QQBot):
+            if self.session.get_session_type() == "group":
+                group_openid = getattr(self.session, "adapter_group_id", None) or self.session.target.id
+                await bot.delete_group_message(group_openid=str(group_openid), message_id=message_id)
+            else:
+                await bot.delete_c2c_message(openid=str(self.session.target.id), message_id=message_id)
+            return True
+        return False
 
     async def deliver_buffered_message(self, message: BufferedMessage, suggestions: list[str]) -> None:
         """发出缓存中的最后一条消息（附带备选回复按钮）
@@ -760,8 +825,12 @@ class MessageProcessor:
         try:
             receipt = await message.send(target=target, bot=bot)
             # 扣除 token
+            token_refund = 0.0
             if token_cost > 0:
+                token_before = self.token_bucket.get()
                 self.token_bucket.consume(token_cost)
+                # 记下实际扣掉的量：Token 池有下限，名义花费可能并没有全部扣到
+                token_refund = token_before - self.token_bucket.get()
             self.session.last_activate = datetime.now()
             self.consecutive_message_count += 1
         except ActionFailed as e:
@@ -790,8 +859,22 @@ class MessageProcessor:
 
         # 记录 Moonlark 自己发送的消息到缓存（只用于展示，模型自己的输出由工具调用表示）
         await self._record_sent_message(message_content, message_id or "")
+        # 记住这条消息实际花了多少 Token，delete_message 撤回时原样退还
+        self._remember_sent_message(message_id or "", token_refund)
 
         return sent_msg_id or ""
+
+    def _remember_sent_message(self, message_id: str, refund: float) -> None:
+        """记录一条已发送消息的 Token 退还量（消息 ID 为空时忽略）"""
+        # OneBot 适配器返回的 message_id 是整数，统一按字符串存，
+        # 模型传回来的消息 ID 也要能用同一个键查到
+        message_id = str(message_id).strip()
+        if not message_id:
+            return
+        self.sent_message_refunds[message_id] = refund
+        # 只保留最近的消息，避免为了撤回留一整天的记录
+        while len(self.sent_message_refunds) > self.SENT_MESSAGE_REFUND_LIMIT:
+            self.sent_message_refunds.pop(next(iter(self.sent_message_refunds)))
 
     async def _record_sent_message(self, message_content: str, message_id: str) -> None:
         """把已经发出的消息写入上下文（只用于展示，不进入 LLM 消息列表）"""

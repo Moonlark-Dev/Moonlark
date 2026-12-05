@@ -318,6 +318,9 @@ class ToolManager:
                 tools.append(processor.query_image)
             tools.append(processor.send_message)
 
+            # delete_message：说错话时撤回自己刚发的消息（并退还 Token）
+            tools.append(processor.delete_message)
+
             # leave_for_a_while
             tools.append(processor.leave_for_a_while)
 

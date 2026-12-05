@@ -148,6 +148,7 @@ class _FakeProcessor:
         self.ai_agent = _FakeAiAgent()
         self.query_image = _async_tool("query_image")
         self.send_message = _async_tool("send_message")
+        self.delete_message = _async_tool("delete_message")
         self.leave_for_a_while = _async_tool("leave_for_a_while")
 
 
