@@ -8,12 +8,13 @@ from nonebot.adapters.qq.event import GroupMessageCreateEvent
 from nonebot.params import CommandArg
 from nonebot_plugin_alconna import MultiVar, on_alconna, Alconna, Subcommand, Args, UniMessage, Reply, At
 from nonebot_plugin_orm import async_scoped_session, get_session
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from typing import Literal, Sequence
 from datetime import datetime, timedelta
 
 from nonebot_plugin_larkutils import get_user_id, get_group_id, open_file, FileType
 from nonebot_plugin_larkutils.file import FileManager
+from nonebot_plugin_larkutils.sql import retry_on_db_conflict
 from nonebot_plugin_larkuser import get_user
 from nonebot_plugin_qq_group import get_group_name
 from nonebot_plugin_ranking import generate_image
@@ -292,13 +293,28 @@ async def handle_check_history(
 # --- Recorder Logic ---
 
 
-async def clean_recorded_message(session: async_scoped_session) -> None:
+async def clean_recorded_message() -> None:
+    """删除两天前的历史群消息.
+
+    原实现在消息处理器的 session 里逐条 ``session.delete``：待删除对象留在 session
+    中，直到随后 ``session.get(ChatGroup, ...)`` 触发 autoflush 才真正发出 DELETE。
+    同一个群同时接入 OneBot 与 QQ 官方账号时，同一条消息会被两个 Bot 各处理一次，
+    两个事务读到同一批旧记录后再按主键删除；后提交的一方在 MySQL / MariaDB 上会收到
+    1020 (ER_CHECKREAD，"Record has changed since last read in table")，异常一路抛到
+    消息处理器并上报 Sentry。
+
+    改为独立事务里的按条件批量 DELETE：不再依赖之前读到的行版本，重复执行是幂等的；
+    瞬时并发冲突（1020 / 死锁 / 锁等待超时）由 ``retry_on_db_conflict`` 重开事务重试，
+    清理失败也不会把待删除对象留在记录新消息的事务里。
+    """
     end_time = datetime.now() - timedelta(days=2)
-    # Bulk delete is more efficient
-    # await session.execute(delete(GroupMessage).where(GroupMessage.timestamp < end_time))
-    # But keeping original logic structure for safety unless refactoring DB logic entirely
-    for item in await session.scalars(select(GroupMessage).where(GroupMessage.timestamp < end_time)):
-        await session.delete(item)
+
+    async def cleanup() -> None:
+        async with get_session() as cleanup_session:
+            await cleanup_session.execute(delete(GroupMessage).where(GroupMessage.timestamp < end_time))
+            await cleanup_session.commit()
+
+    await retry_on_db_conflict(cleanup)
 
 
 @recorder.handle()
@@ -308,7 +324,7 @@ async def _(
     async with get_config() as conf:
         if group_id in conf.data:
             await recorder.finish()
-    await clean_recorded_message(session)
+    await clean_recorded_message()
     if (g := await session.get(ChatGroup, {"group_id": group_id})) and g.enabled:
         uni_msg = UniMessage.of(event.message, bot)
         await uni_msg.attach_reply(event, bot)
@@ -341,7 +357,7 @@ async def _(
     async with get_config() as conf:
         if group_id in conf.data:
             await recorder.finish()
-    await clean_recorded_message(session)
+    await clean_recorded_message()
     session.add(
         GroupMessage(
             message=event.get_plaintext(),
