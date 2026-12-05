@@ -16,3 +16,5 @@ require("nonebot_plugin_larklang")
 require("nonebot_plugin_larkutils")
 require("nonebot_plugin_alconna")
 require("nonebot_plugin_htmlrender")
+
+from . import __main__ as __main__
