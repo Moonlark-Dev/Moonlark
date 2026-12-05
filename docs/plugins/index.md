@@ -29,3 +29,7 @@ Moonlark 内置了一些 Library 型插件，以下是这些插件的说明及�
 - [Bag](bag): 用户背包
 - [Items](items): 物品基类相关
 
+
+## 经济系统
+
+- [经济系统](../economy): VimCoin 的产出、消耗、平衡目标与调参入口

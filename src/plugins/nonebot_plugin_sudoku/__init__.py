@@ -21,5 +21,7 @@ require("nonebot_plugin_localstore")
 require("nonebot_plugin_larkuser")
 require("nonebot_plugin_alconna")
 require("nonebot_plugin_apscheduler")
+require("nonebot_plugin_render")
+require("nonebot_plugin_minigame_api")
 
 from . import __main__
