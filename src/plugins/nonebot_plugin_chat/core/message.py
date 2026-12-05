@@ -325,6 +325,10 @@ class MessageQueue:
             content, data=data, tool_calls=tool_calls, display_only=display_only
         )
 
+    async def remove_sent_message(self, message_id: str) -> bool:
+        """从会话展示记录中删除一条自己发送过的消息（撤回时使用）"""
+        return await self.context.remove_display_message(message_id)
+
     async def append_user_message_with_data(
         self,
         content: Any,

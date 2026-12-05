@@ -376,6 +376,7 @@ def _make_deliver_processor(monkeypatch: pytest.MonkeyPatch, formatted_text: str
     processor.consecutive_message_count = 0
     processor.unanalyzed_message_count = 0
     processor.openai_messages = SimpleNamespace(append_assistant_message=AsyncMock())
+    processor.sent_message_refunds = {}
     processor._record_reply_timing = lambda *args, **kwargs: None
     return processor
 

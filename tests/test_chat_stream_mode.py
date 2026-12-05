@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -170,6 +170,7 @@ async def test_send_message_skips_delivery_for_streamed_content() -> None:
         ),
         consecutive_message_count=0,
         _record_sent_message=AsyncMock(),
+        _remember_sent_message=Mock(),
         _record_reply_timing=lambda *_, **__: None,
     )
 
