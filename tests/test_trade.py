@@ -1632,3 +1632,46 @@ def test_chart_reference_outside_visible_range_skips_label(monkeypatch: pytest.M
     )
     assert inside.startswith(b"\x89PNG\r\n\x1a\n")
     assert len(labels) == 1
+
+
+@pytest.mark.asyncio
+async def test_cap_note_formats_named_shares(monkeypatch: pytest.MonkeyPatch):
+    """note_* 文案用命名占位符 {shares}：cap_note 必须按关键字传参，否则 KeyError 会让整条指令无响应"""
+    from nonebot_plugin_larklang import __main__ as larklang
+    from nonebot_plugin_larklang import LangHelper
+    from nonebot_plugin_trade.__main__ import cap_note
+    from nonebot_plugin_trade.market import TradeResult
+
+    await larklang.load_languages()
+
+    async def fake_text(self: LangHelper, key: str, _user_id: str, *args: object, **kwargs: object) -> str:
+        return larklang.get_text("zh_hans", self.plugin_name, key, *args, **kwargs)
+
+    monkeypatch.setattr(LangHelper, "text", fake_text)
+
+    def make_result(side: str, reason: str) -> TradeResult:
+        return TradeResult(
+            side=side,
+            shares=10,
+            price=10.0,
+            gross=100.0,
+            fee=1.0,
+            amount=101.0,
+            impact=0.001,
+            new_price=10.01,
+            shares_after=10,
+            frozen_after=10,
+            sellable_after=0,
+            daily_bought=10,
+            daily_sold=0,
+            balance_after=899.0,
+            capped_reason=reason,
+        )
+
+    note = await cap_note("buy", "10001", make_result("buy", "daily"))
+    assert "10" in note
+    assert "{shares}" not in note
+
+    note = await cap_note("sell", "10001", make_result("sell", "float"))
+    assert "10" in note
+    assert "{shares}" not in note

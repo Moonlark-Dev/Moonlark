@@ -76,7 +76,8 @@ def get_text(language: Optional[str], plugin: str, key: str, *args, **kwargs) ->
     text = random.choice(texts)  # nosec B311
     try:
         return remove_trailing_blank_lines(text.format(*args, **kwargs, **builtin_format))
-    except IndexError:
+    except (IndexError, KeyError):
+        # 位置/关键字参数与占位符风格不匹配时回退到原文，避免异常被 nonebot 吞掉导致整条指令无响应
         return remove_trailing_blank_lines(text)
 
 
