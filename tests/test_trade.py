@@ -1210,6 +1210,177 @@ async def test_trade_keyboard_buttons():
     assert buttons[2].label == "按钮"
 
 
+class _FakeKeyboardMessage:
+    """记录 markdown 文本与按钮的 UniMessage 替身"""
+
+    def __init__(self, record: dict[str, object]) -> None:
+        self.record = record
+
+    def style(self, text: str, kind: str) -> "_FakeKeyboardMessage":
+        self.record["text"] = text
+        self.record["kind"] = kind
+        return self
+
+    def keyboard(self, *buttons, **kwargs: object) -> "_FakeKeyboardMessage":
+        self.record["buttons"] = list(buttons)
+        self.record["row"] = kwargs.get("row")
+        return self
+
+    async def send(self, **_kwargs: object) -> None:
+        self.record["sent"] = True
+
+
+def _patch_keyboard_text(monkeypatch: pytest.MonkeyPatch, texts: dict[str, str]) -> None:
+    """按语言键返回固定文案，便于断言 markdown 正文"""
+
+    async def fake_text(key: str, _user_id: str, *_args: object, **kwargs: object) -> str:
+        template = texts[key]
+        return template.format(**kwargs) if kwargs else template
+
+    monkeypatch.setattr("nonebot_plugin_trade.__main__.lang.text", fake_text)
+
+
+@pytest.mark.asyncio
+async def test_send_buy_usage_uses_cmd_input_and_buy_all_button_on_qq(monkeypatch: pytest.MonkeyPatch):
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    class FakeQQBot:
+        pass
+
+    record: dict[str, object] = {}
+    _patch_keyboard_text(
+        monkeypatch,
+        {
+            "error.usage_buy_qq": "用法：{command} <股数|比例|all>（例：/trade buy 100、/trade buy all）",
+            "button.buy_all": "买入全部",
+        },
+    )
+    monkeypatch.setattr(trade_main, "QQBot", FakeQQBot)
+    monkeypatch.setattr(trade_main, "UniMessage", lambda: _FakeKeyboardMessage(record))
+    monkeypatch.setattr(trade_main, "get_command_prefix", lambda: "/")
+    finished = AsyncMock()
+    monkeypatch.setattr(trade_main.trade, "finish", finished)
+
+    await trade_main.send_buy_usage(FakeQQBot(), MagicMock(), "10001")
+
+    text = record["text"]
+    assert record["kind"] == "markdown"
+    # /trade buy 换成点击只填入输入框的指令组件，后面的占位符仍是普通文本
+    assert '<qqbot-cmd-input text="/trade buy " show="/trade buy" reference="false" />' in text
+    assert text.startswith("用法：<qqbot-cmd-input")
+    assert "（例：/trade buy 100、/trade buy all）" in text
+    buttons = record["buttons"]
+    assert [button.text for button in buttons] == ["/trade buy all"]
+    assert [button.flag for button in buttons] == ["enter"]
+    assert record["row"] is None
+    assert record["sent"] is True
+    finished.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_send_buy_usage_keeps_plain_text_for_other_adapters(monkeypatch: pytest.MonkeyPatch):
+    from nonebot.exception import FinishedException
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    finished = AsyncMock(side_effect=FinishedException)
+    monkeypatch.setattr(trade_main.lang, "finish", finished)
+
+    with pytest.raises(FinishedException):
+        await trade_main.send_buy_usage(MagicMock(), MagicMock(), "10001")
+
+    finished.assert_awaited_once_with("error.usage_buy", "10001")
+
+
+@pytest.mark.asyncio
+async def test_send_trade_error_adds_sign_button_when_vimcoin_short(monkeypatch: pytest.MonkeyPatch):
+    from nonebot_plugin_trade import __main__ as trade_main
+    from nonebot_plugin_trade.market import TradeError
+
+    class FakeQQBot:
+        pass
+
+    record: dict[str, object] = {}
+    _patch_keyboard_text(
+        monkeypatch,
+        {
+            "error.not_enough_vimcoin": "VimCoin 不足",
+            "error.sign_hint": "今日还没有签到",
+            "button.sign": "签到",
+        },
+    )
+    monkeypatch.setattr(trade_main, "QQBot", FakeQQBot)
+    monkeypatch.setattr(trade_main, "UniMessage", lambda: _FakeKeyboardMessage(record))
+    monkeypatch.setattr(trade_main, "get_command_prefix", lambda: "/")
+    signed = AsyncMock(return_value=False)
+    monkeypatch.setattr(trade_main, "is_user_signed", signed)
+    finished = AsyncMock()
+    monkeypatch.setattr(trade_main.trade, "finish", finished)
+
+    await trade_main.send_trade_error(
+        FakeQQBot(),
+        MagicMock(),
+        "10001",
+        TradeError("error.not_enough_vimcoin", 100.0, 20.0),
+    )
+
+    signed.assert_awaited_once_with("10001")
+    assert record["text"] == "VimCoin 不足\n\n今日还没有签到"
+    buttons = record["buttons"]
+    assert [(button.flag, button.label, button.text) for button in buttons] == [("enter", "签到", "/sign")]
+    finished.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_send_trade_error_skips_sign_button_when_signed(monkeypatch: pytest.MonkeyPatch):
+    from nonebot_plugin_trade import __main__ as trade_main
+    from nonebot_plugin_trade.market import TradeError
+
+    class FakeQQBot:
+        pass
+
+    _patch_keyboard_text(
+        monkeypatch,
+        {
+            "error.not_enough_vimcoin": "VimCoin 不足",
+            "error.sign_hint": "今日还没有签到",
+            "button.sign": "签到",
+        },
+    )
+    monkeypatch.setattr(trade_main, "QQBot", FakeQQBot)
+    monkeypatch.setattr(trade_main, "is_user_signed", AsyncMock(return_value=True))
+    finished = AsyncMock()
+    monkeypatch.setattr(trade_main.trade, "finish", finished)
+
+    await trade_main.send_trade_error(
+        FakeQQBot(),
+        MagicMock(),
+        "10001",
+        TradeError("error.not_enough_vimcoin", 100.0, 20.0),
+    )
+
+    finished.assert_awaited_once_with("VimCoin 不足")
+
+
+@pytest.mark.asyncio
+async def test_send_trade_error_keeps_plain_text_for_other_adapters(monkeypatch: pytest.MonkeyPatch):
+    from nonebot.exception import FinishedException
+    from nonebot_plugin_trade import __main__ as trade_main
+    from nonebot_plugin_trade.market import TradeError
+
+    finished = AsyncMock(side_effect=FinishedException)
+    monkeypatch.setattr(trade_main.lang, "finish", finished)
+
+    with pytest.raises(FinishedException):
+        await trade_main.send_trade_error(
+            MagicMock(),
+            MagicMock(),
+            "10001",
+            TradeError("error.not_enough_vimcoin", 100.0, 20.0),
+        )
+
+    finished.assert_awaited_once_with("error.not_enough_vimcoin", "10001", 100.0, 20.0)
+
+
 @pytest.mark.asyncio
 async def test_chart_title_uses_named_date_placeholder():
     """回归：chart.title 的模板使用命名占位符 ``{date}`` / ``{count}``。

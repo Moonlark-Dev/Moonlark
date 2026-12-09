@@ -10,9 +10,10 @@ from nonebot_plugin_alconna import Alconna, Args, Button, Subcommand, UniMessage
 from nonebot_plugin_htmlrender import md_to_pic
 from nonebot_plugin_larklang import LangHelper
 from nonebot_plugin_larkuser import get_user, patch_matcher
-from nonebot_plugin_larkutils import create_image_markdown, get_user_id
+from nonebot_plugin_larkutils import create_image_markdown, escape_cmd_input, get_user_id
 from nonebot_plugin_larkutils.command import get_command_prefix
 from nonebot_plugin_orm import get_session
+from nonebot_plugin_sign import is_user_signed
 
 from .chart import CandlePoint, DailyCandlePoint, render_daily_kline_chart, render_kline_chart
 from .config import config
@@ -62,6 +63,18 @@ def _fmt_signed(value: float) -> str:
     if abs(value) < 0.005:
         value = 0.0
     return f"{value:+.2f}"
+
+
+# QQ 官方 markdown 的指令组件：点击只把指令填进输入框，不会直接发送。
+# text/show 需要按平台要求转义，见 nonebot_plugin_larkutils.escape.escape_cmd_input。
+_CMD_INPUT_TEMPLATE = '<qqbot-cmd-input text="{}" show="{}" reference="false" />'
+# 这些错误本质上都是「VimCoin 不足」，可以顺手引导用户去签到领 VimCoin。
+_INSUFFICIENT_VIMCOIN_ERRORS = frozenset({"error.not_enough_vimcoin", "error.amount_too_small"})
+
+
+def build_cmd_input(command: str, show: Optional[str] = None) -> str:
+    """构建 QQ 官方的 ``<qqbot-cmd-input>`` 标签，点击后只填入指令、不会直接发送"""
+    return _CMD_INPUT_TEMPLATE.format(escape_cmd_input(command), escape_cmd_input(show or command))
 
 
 async def render_chart(
@@ -175,8 +188,8 @@ async def build_trade_keyboard(user_id: str) -> list[Button]:
     ]
 
 
-async def send_trade_text_with_keyboard(bot: Bot, event: Event, user_id: str, text: str) -> None:
-    buttons = await build_trade_keyboard(user_id)
+async def send_text_with_buttons(bot: Bot, event: Event, text: str, buttons: list[Button]) -> None:
+    """发送 QQ 官方 markdown 消息并在下方附加按钮"""
     await (
         UniMessage()
         .style(text, "markdown")
@@ -184,6 +197,52 @@ async def send_trade_text_with_keyboard(bot: Bot, event: Event, user_id: str, te
         .send(target=event, bot=bot)
     )
     await trade.finish()
+
+
+async def send_trade_text_with_keyboard(bot: Bot, event: Event, user_id: str, text: str) -> None:
+    buttons = await build_trade_keyboard(user_id)
+    await send_text_with_buttons(bot, event, text, buttons)
+
+
+async def send_buy_usage(bot: Bot, event: Event, user_id: str) -> None:
+    """发送买入用法。
+
+    QQ 官方把开头的 ``/trade buy`` 换成 ``<qqbot-cmd-input>``：点击只把指令填进
+    输入框，用户补上股数或比例后再发送；下方再给一个「买入全部」按钮，方便直接
+    一键 all in。其它适配器没有指令组件，保持原来的纯文本提示。
+    """
+    if not isinstance(bot, QQBot):
+        await lang.finish("error.usage_buy", user_id)
+    prefix = get_command_prefix()
+    command = f"{prefix}trade buy"
+    text = await lang.text("error.usage_buy_qq", user_id, command=build_cmd_input(f"{command} ", command))
+    await send_text_with_buttons(
+        bot,
+        event,
+        text,
+        [Button("enter", await lang.text("button.buy_all", user_id), text=f"{command} all")],
+    )
+
+
+async def send_trade_error(bot: Bot, event: Event, user_id: str, error: TradeError) -> None:
+    """发送交易失败提示。
+
+    VimCoin 不足且今日尚未签到时，QQ 官方消息会附带一个「签到」按钮，点一下就能
+    去签到领取 VimCoin；其它适配器保持原来的纯文本提示。
+    """
+    if not isinstance(bot, QQBot):
+        await lang.finish(error.key, user_id, *error.format_args)
+    text = await lang.text(error.key, user_id, *error.format_args)
+    buttons: list[Button] = []
+    if error.key in _INSUFFICIENT_VIMCOIN_ERRORS and not await is_user_signed(user_id):
+        text = f"{text}\n\n{await lang.text('error.sign_hint', user_id)}"
+        buttons.append(
+            Button("enter", await lang.text("button.sign", user_id), text=f"{get_command_prefix()}sign"),
+        )
+    if not buttons:
+        await trade.finish(text)
+        return
+    await send_text_with_buttons(bot, event, text, buttons)
 
 
 async def send_plain_panel(
@@ -426,18 +485,26 @@ async def handle_trade_rank(bot: Bot, event: Event, user_id: str = get_user_id()
 @trade.assign("buy")
 async def handle_trade_buy(bot: Bot, event: Event, amount: str, user_id: str = get_user_id()) -> None:
     if not amount.strip():
-        await lang.finish("error.usage_buy", user_id)
+        await send_buy_usage(bot, event, user_id)
+        return
     now = now_local()
     user = await get_user(user_id, writable=True)
+    result: Optional[TradeResult] = None
+    trade_error: Optional[TradeError] = None
     async with market_lock:
         async with get_session() as session:
             state = await ensure_market(session, now)
             try:
                 result = await execute_buy(session, state, user, amount, now)
             except TradeError as error:
-                await session.commit()
-                await lang.finish(error.key, user_id, *error.format_args)
+                trade_error = error
             await session.commit()
+    # 签到状态要另开数据库会话查询，因此先退出上面的会话再处理错误
+    if trade_error is not None:
+        await send_trade_error(bot, event, user_id, trade_error)
+        return
+    if result is None:
+        return
     note = await cap_note("buy", user_id, result)
     await send_trade_result(
         bot,
