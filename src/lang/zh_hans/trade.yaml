@@ -115,6 +115,8 @@ error:
   no_sellable: 当前没有可卖出的股票（当天买入的股票需次日 08:00 开市后才能卖出）。
   market_empty: 市场上的股票已被买空，暂时无股可买。
   usage_buy: 用法：{__prefix__}trade buy <股数|比例|all>（例：{__prefix__}trade buy 100、{__prefix__}trade buy 50%、{__prefix__}trade buy all）
+  usage_buy_qq: 用法：{command} <股数|比例|all>（例：{__prefix__}trade buy 100、{__prefix__}trade buy 50%、{__prefix__}trade buy all）
+  sign_hint: 今日还没有签到，签到可以领取 VimCoin，签到后再来买入吧。
   usage_sell: 用法：{__prefix__}trade sell <股数|all>（例：{__prefix__}trade sell 100、{__prefix__}trade sell all）
 button:
   buy: 买入
@@ -122,3 +124,4 @@ button:
   sell: 卖出
   sell_all: 卖出全部
   refresh: 刷新行情
+  sign: 签到
