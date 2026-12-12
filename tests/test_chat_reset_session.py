@@ -78,7 +78,7 @@ async def test_reset_without_argument_resets_current_session(
         await handler.handle_reset()
 
     assert calls == [("command.reset.success", ())]
-    reset_spy.assert_awaited_once_with("10000")
+    reset_spy.assert_awaited_once_with("10000", forget_events=True)
     superuser_spy.assert_not_awaited()
 
 
@@ -96,7 +96,7 @@ async def test_reset_without_argument_reports_not_found(
         await handler.handle_reset()
 
     assert calls == [("command.reset.not_found", ())]
-    reset_spy.assert_awaited_once_with("10000")
+    reset_spy.assert_awaited_once_with("10000", forget_events=True)
     superuser_spy.assert_not_awaited()
 
 
@@ -131,7 +131,7 @@ async def test_superuser_resets_named_session(
         await handler.handle_reset()
 
     assert calls == [("command.reset.session_success", ("20000",))]
-    reset_spy.assert_awaited_once_with("20000")
+    reset_spy.assert_awaited_once_with("20000", forget_events=True)
 
 
 async def test_superuser_named_session_not_found(
@@ -164,5 +164,5 @@ async def test_blank_session_argument_falls_back_to_current_session(
         await handler.handle_reset()
 
     assert calls == [("command.reset.success", ())]
-    reset_spy.assert_awaited_once_with("10000")
+    reset_spy.assert_awaited_once_with("10000", forget_events=True)
     superuser_spy.assert_not_awaited()

@@ -184,9 +184,14 @@ class ChatGlobalSetting(Model):
 class ChatSessionSetting(Model):
     """Chat 的分会话设置（键值对）
 
-    目前只用来保存模型 Provider（``model_provider``）：由超级用户通过
-    ``/chat model <openai|gemini> <session_id>`` 为单个会话单独设置，没有记录时
-    跟随 :class:`ChatGlobalSetting` 里的全局默认。
+    目前保存两类设置：
+
+    - 模型 Provider（``model_provider``）：由超级用户通过
+      ``/chat model <openai|gemini> <session_id>`` 为单个会话单独设置，没有记录时
+      跟随 :class:`ChatGlobalSetting` 里的全局默认；
+    - 事件遗忘游标（``event_forget_before``）：用户执行 ``/chat reset`` 时写入的重置
+      时刻，早于该时间的 :class:`SessionEvent` 不再注入新上下文的元数据（见
+      ``core/ego/event_collector.py``），避免重置后模型仍记得重置前的对话。
 
     ``session_id`` 与 Chat Context / 消息队列使用同一个会话键：群聊为群 ID
     （``qq_<群号>`` / ``qq_<group_openid>``），私聊为 ``qq_<用户 ID>``。

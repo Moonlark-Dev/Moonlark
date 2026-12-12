@@ -24,7 +24,12 @@ if TYPE_CHECKING:
     from ..context import ChatContext
     from ..session.base import BaseSession
 
-from ...models import SessionEvent
+from ...models import ChatSessionSetting, SessionEvent
+
+# ChatSessionSetting 里保存「该会话在此之后的事件才会注入新上下文」的时刻的键名。
+# ``/chat reset`` 会写入当前时间：重置前生成的会话事件摘要仍留在数据库里（供博客等使用），
+# 但不会重新注入新上下文的元数据，否则用户重置后模型仍会记得重置前的对话。
+EVENT_FORGET_BEFORE_KEY = "event_forget_before"
 
 
 def normalize_event_content(data: Any) -> Optional[dict]:
@@ -81,6 +86,56 @@ def format_events_only(content: str) -> str:
     if normalized is None:
         return str(content)[:200]
     return "；".join(normalized["events"])
+
+
+async def get_event_forget_before(session_id: str) -> Optional[datetime]:
+    """读取会话的事件遗忘游标：早于该时刻生成的事件摘要不再注入新上下文
+
+    没有设置、值为空或无法解析时返回 ``None``，表示不做过滤（与引入游标前的行为一致）。
+    读取失败（例如数据库尚未就绪）同样按无游标处理，不阻断上下文生成。
+    """
+    if not session_id:
+        return None
+    try:
+        async with get_session() as db_session:
+            setting = await db_session.get(
+                ChatSessionSetting,
+                {"session_id": session_id, "key": EVENT_FORGET_BEFORE_KEY},
+            )
+    except Exception as e:
+        logger.warning(f"读取会话 {session_id} 的事件遗忘游标失败（按无游标处理）: {e}")
+        return None
+    if setting is None or not setting.value:
+        return None
+    try:
+        return datetime.fromisoformat(setting.value)
+    except ValueError:
+        logger.warning(f"会话 {session_id} 的事件遗忘游标无法解析: {setting.value!r}")
+        return None
+
+
+async def set_event_forget_before(session_id: str, when: Optional[datetime] = None) -> datetime:
+    """把会话的事件遗忘游标推进到 ``when``（默认当前时间），返回写入的时刻
+
+    游标按会话保存而不是删除事件：重置前的事件摘要仍对博客等 EGO 功能可见，只是不再
+    注入 Chat 的新上下文，避免用户执行 ``/chat reset`` 后模型仍记得重置前的对话。
+    """
+    forget_before = when or datetime.now()
+    async with get_session() as db_session:
+        setting = await db_session.get(
+            ChatSessionSetting,
+            {"session_id": session_id, "key": EVENT_FORGET_BEFORE_KEY},
+        )
+        value = forget_before.isoformat()
+        if setting is None:
+            await db_session.merge(
+                ChatSessionSetting(session_id=session_id, key=EVENT_FORGET_BEFORE_KEY, value=value),
+            )
+        else:
+            setting.value = value
+            await db_session.merge(setting)
+        await db_session.commit()
+    return forget_before
 
 
 class EventCollector:
@@ -225,21 +280,26 @@ class EventCollector:
         except Exception as e:
             logger.warning(f"[EventCollector] 会话 {session.session_id} 的待定笔记生成失败: {e}")
 
-    async def get_session_events(self, session_id: str, start_date: Optional[str] = None) -> list[SessionEvent]:
-        """获取指定会话的事件，范围为 start_date（默认前一天）0:00 至今天"""
+    async def get_session_events(
+        self, session_id: str, start_date: Optional[str] = None, since: Optional[datetime] = None
+    ) -> list[SessionEvent]:
+        """获取指定会话的事件，范围为 start_date（默认前一天）0:00 至今天
+
+        ``since`` 可选地进一步过滤掉该时刻及之前创建的事件：``/chat reset`` 后新上下文
+        只应看到重置之后生成的事件。
+        """
         if start_date is None:
             start_date = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         today = datetime.now().strftime("%Y-%m-%d")
         async with get_session() as db_session:
-            result = await db_session.execute(
-                select(SessionEvent)
-                .where(
-                    SessionEvent.session_id == session_id,
-                    SessionEvent.date >= start_date,
-                    SessionEvent.date <= today,
-                )
-                .order_by(SessionEvent.created_at)
+            stmt = select(SessionEvent).where(
+                SessionEvent.session_id == session_id,
+                SessionEvent.date >= start_date,
+                SessionEvent.date <= today,
             )
+            if since is not None:
+                stmt = stmt.where(SessionEvent.created_at > since)
+            result = await db_session.execute(stmt.order_by(SessionEvent.created_at))
             return list(result.scalars().all())
 
     def get_decision_cursor(self) -> Optional[datetime]:

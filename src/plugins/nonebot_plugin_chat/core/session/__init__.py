@@ -109,12 +109,15 @@ async def group_disable(group_id: str) -> None:
         group.processor.enabled = False
 
 
-async def reset_session(session_id: str) -> bool:
+async def reset_session(session_id: str, *, forget_events: bool = False) -> bool:
     """
     重置指定会话，清除所有历史消息并销毁 Session
 
     Args:
         session_id: 会话 ID（群组 ID 或用户 ID）
+        forget_events: 是否同时遗忘该会话已生成的事件摘要。``/chat reset`` 这类用户主动
+            重置会打开它：新上下文的元数据不再注入重置前的「此前的事件」，否则模型仍会
+            记得重置前的对话。每日 4 点自动重置保持 ``False``，以事件摘要维持跨天连续性。
 
     Returns:
         bool: 是否成功重置
@@ -132,6 +135,16 @@ async def reset_session(session_id: str) -> bool:
         session.processor._processing_task.cancel()
     if session.processor.openai_messages.fetcher_task:
         session.processor.openai_messages.fetcher_task.cancel()
+
+    if forget_events:
+        # 必须在生成新上下文之前推进游标：_initialize_context 会用事件摘要生成元数据。
+        # 游标写入失败时仍然继续重置，避免用户指令因为旁路状态写不进去而完全失效。
+        from ..ego.event_collector import set_event_forget_before
+
+        try:
+            await set_event_forget_before(session_id)
+        except Exception as e:
+            logger.warning(f"会话 {session_id} 的事件遗忘游标写入失败: {e}")
 
     # 保存现有记录并换用新的 context index（旧上下文留在数据库中等待归档）
     await session.processor.openai_messages.reset_context()
