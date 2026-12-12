@@ -294,10 +294,11 @@ async def send_trade_result(bot: Bot, event: Event, user_id: str, key: str, **kw
 
 
 async def cap_note(side: str, user_id: str, result: TradeResult) -> str:
+    # note_* 文案使用命名占位符 {shares}，必须按关键字传参，位置参数会抛 KeyError
     if result.capped_reason == "daily":
-        return await lang.text(f"{side}.note_daily", user_id, result.shares)
+        return await lang.text(f"{side}.note_daily", user_id, shares=result.shares)
     if result.capped_reason == "float":
-        return await lang.text(f"{side}.note_float", user_id, result.shares)
+        return await lang.text(f"{side}.note_float", user_id, shares=result.shares)
     return ""
 
 
