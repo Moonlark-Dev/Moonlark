@@ -20,7 +20,6 @@ from typing import AsyncGenerator
 from typing_extensions import TypedDict
 
 from sqlalchemy import select
-from sympy import use
 
 from .models import UserGameData
 from nonebot_plugin_orm import get_session

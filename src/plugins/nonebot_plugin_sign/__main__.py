@@ -143,11 +143,20 @@ async def _calc_sign_exp(user_id: str, sign_days: int) -> dict:
 
 
 def _sign_vim_formula(level: int, fav: float, sign_days: int, roll: float, luck_roll: float) -> float:
-    """签到 VimCoin 公式；两处随机数由调用方给出，便于用期望值估算补签花费"""
+    """签到 VimCoin 公式；两处随机数由调用方给出，便于用期望值估算补签花费。
+
+    旧公式对等级 / 好感度取四次方根，高等级玩家的签到收入约为新玩家的 7 倍
+    （生产数据：L25 约 121vi/天，L1 约 18vi/天）。这里改为六次方根并把系数随之
+    调大，压缩收入曲线：新玩家略升到约 23vi/天，L25 高好感约 82vi/天，差距从
+    约 7 倍降到约 3.6 倍；同时给 L0 固定的约 19vi/天兜底。
+    """
     return round(
         1
-        + math.sqrt(math.sqrt((1000 + roll) * level * max(fav, 0.1) / 5 * min(sign_days, SIGN_VIM_DAY_CAP) / 8 + 1))
-        * 25
+        + 36
+        * math.pow(
+            (1000 + roll) * level * max(fav, 0.1) / 5 * min(sign_days, SIGN_VIM_DAY_CAP) / 8 + 1,
+            1 / 6,
+        )
         * luck_roll,
         1,
     )

@@ -79,6 +79,7 @@ async def _(bot: Bot, event: Event, user_id: str = get_user_id()) -> None:
         else:
             history.append(password)
             r -= 1
-    await session.finish()
+    # 拆弹失败：记录游玩时长，但不计成功、不发放奖励
+    await session.finish(0, 0.8, success=False)
     await tracker.send(await lang.text("result.failed", user_id, answer), at_sender=True)
     await matcher.finish()

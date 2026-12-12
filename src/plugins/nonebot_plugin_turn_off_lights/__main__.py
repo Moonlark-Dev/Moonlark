@@ -2,13 +2,13 @@ from .config import config
 from nonebot.log import logger
 import re
 from nonebot.adapters import Bot, Event
-import math
 from nonebot_plugin_alconna import Alconna, Args, UniMessage, on_alconna
 from nonebot_plugin_larklang import LangHelper
 from nonebot_plugin_larkuser.utils.waiter2 import WaitUserInput
 from nonebot_plugin_larkutils import LatestEvent, get_user_id
 from .utils.generator import generate_map, change_light_stats
 from .utils.image import draw
+from .utils.score import calculate_score
 from nonebot_plugin_minigame_api import create_minigame_session
 
 alc = Alconna("tol", Args["width", int, config.tol_default_size[1]], Args["height", int, config.tol_default_size[0]])
@@ -56,6 +56,6 @@ async def _(bot: Bot, event: Event, width: int, height: int, user_id: str = get_
         m = string.split(" ")
         game_map = change_light_stats(game_map, int(m[0]) - 1, int(m[1]) - 1)
         steps += 1
-    time, points = await session.finish(round((width * height * 21600) / ((1 + steps - math.sqrt(width * height)))))
+    time, points = await session.finish(calculate_score(width, height, steps))
     await tracker.send(await lang.text("tol.success", user_id, steps, points), at_sender=True)
     await matcher.finish()

@@ -206,8 +206,9 @@ class Wordle:
     async def win(self, user_id: str, guess: str) -> None:
         session = await create_minigame_session(user_id, "wordle")
         session.start_time = self.start_time
-        t = await session.finish()
-        await session.add_points(round((7 - len(self.history)) * 5000 / t))
+        # 猜中的轮数越少基础分越高；完成速度由小游戏统一的时间系数计算
+        base_score = (7 - len(self.history)) * 200
+        await session.finish(base_score)
         await self.send_result(
             await lang.text("success", user_id, self.correct_answer, self.translate), extra_guess=guess
         )
