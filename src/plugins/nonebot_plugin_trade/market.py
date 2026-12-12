@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import operator
 import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
@@ -104,8 +105,12 @@ class RankingEntry:
     return_rate: float
 
 
-def rank_holdings(holdings: Iterable[Holding], price: float) -> list[RankingEntry]:
-    """把持仓记录聚合为按总收益率降序排列的排行榜（累计买入为 0 的记录不参与）"""
+def rank_holdings(holdings: Iterable[Holding], price: float, reverse: bool = False) -> list[RankingEntry]:
+    """把持仓记录聚合为按总收益率排序的排行榜（累计买入为 0 的记录不参与）
+
+    默认收益率从高到低；``reverse=True`` 时从低到高（收益率最低的排第 1 名），
+    用于查看「反向排行」。
+    """
     rows: list[tuple[str, float, float, float, float, float]] = []
     for holding in holdings:
         if holding.total_bought <= 0:
@@ -123,7 +128,10 @@ def rank_holdings(holdings: Iterable[Holding], price: float) -> list[RankingEntr
             ),
         )
     # 收益率相同时由盈亏金额、最后按 user_id 决出先后，保证排名稳定
-    rows.sort(key=lambda row: (-row[5], -row[4], row[0]))
+    if reverse:
+        rows.sort(key=operator.itemgetter(5, 4, 0))
+    else:
+        rows.sort(key=lambda row: (-row[5], -row[4], row[0]))
     return [
         RankingEntry(
             user_id=user_id,
@@ -138,10 +146,10 @@ def rank_holdings(holdings: Iterable[Holding], price: float) -> list[RankingEntr
     ]
 
 
-async def load_ranking(session: AsyncSession, price: float) -> list[RankingEntry]:
+async def load_ranking(session: AsyncSession, price: float, reverse: bool = False) -> list[RankingEntry]:
     """读取所有有过买入记录的用户并生成收益排行榜"""
     holdings = await session.scalars(select(Holding).where(Holding.total_bought > 0))
-    return rank_holdings(holdings, price)
+    return rank_holdings(holdings, price, reverse)
 
 
 def now_local() -> datetime:

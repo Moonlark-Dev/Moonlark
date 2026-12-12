@@ -12,4 +12,5 @@ commands:
       - help.usage6
       - help.usage7
       - help.usage8
+      - help.usage9
     category: game

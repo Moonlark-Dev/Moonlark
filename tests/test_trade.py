@@ -726,6 +726,36 @@ def test_rank_holdings_tie_break_is_stable():
     assert [entry.user_id for entry in rank_holdings(holdings, 10.0)] == ["rank-a", "rank-b"]
 
 
+def test_rank_holdings_reverse_orders_lowest_return_first():
+    """反向排行按收益率从低到高排序，收益率最低的排第 1 名"""
+    from nonebot_plugin_trade.market import rank_holdings
+
+    holdings = [
+        make_holding(user_id="rank-gain", total_bought=1000.0, total_sold=1500.0),
+        make_holding(user_id="rank-loss", total_bought=1000.0, total_sold=400.0),
+        make_holding(user_id="rank-flat", total_bought=1000.0, total_sold=1000.0),
+    ]
+
+    forward = rank_holdings(holdings, 10.0)
+    reverse = rank_holdings(holdings, 10.0, reverse=True)
+
+    assert [entry.user_id for entry in forward] == ["rank-gain", "rank-flat", "rank-loss"]
+    assert [entry.user_id for entry in reverse] == ["rank-loss", "rank-flat", "rank-gain"]
+    assert [entry.rank for entry in reverse] == [1, 2, 3]
+    assert reverse[0].return_rate == pytest.approx(-0.6)
+    assert reverse[-1].return_rate == pytest.approx(0.5)
+
+
+def test_rank_holdings_reverse_tie_break_is_stable():
+    from nonebot_plugin_trade.market import rank_holdings
+
+    holdings = [
+        make_holding(user_id="rank-b", total_bought=100.0, total_sold=80.0),
+        make_holding(user_id="rank-a", total_bought=100.0, total_sold=80.0),
+    ]
+    assert [entry.user_id for entry in rank_holdings(holdings, 10.0, reverse=True)] == ["rank-a", "rank-b"]
+
+
 @pytest.mark.asyncio
 async def test_load_ranking_uses_orm_rows_and_skips_untraded():
     from nonebot_plugin_orm import get_session
@@ -780,6 +810,15 @@ async def test_load_ranking_uses_orm_rows_and_skips_untraded():
     assert [entry.return_rate for entry in entries] == sorted(
         (entry.return_rate for entry in entries),
         reverse=True,
+    )
+
+    async with get_session() as session:
+        reverse_entries = await load_ranking(session, 10.0, reverse=True)
+
+    assert [entry.user_id for entry in reverse_entries] == ["rank-orm-holder", "rank-orm-closed"]
+    assert [entry.rank for entry in reverse_entries] == [1, 2]
+    assert [entry.return_rate for entry in reverse_entries] == sorted(
+        (entry.return_rate for entry in reverse_entries),
     )
 
 
@@ -845,6 +884,80 @@ async def test_rank_text_handles_empty_ranking_and_untraded_user():
     untraded = await build_rank_text("rank-newbie", entries, {"rank-someone": "小满"})
     assert "1. 小满  +20.00%" in untraded
     assert "你还没有交易记录，买入股票后才会进入排行榜。" in untraded
+
+
+@pytest.mark.asyncio
+async def test_rank_text_reverse_lists_worst_first_and_my_reverse_rank(monkeypatch: pytest.MonkeyPatch):
+    from nonebot_plugin_trade import config as trade_config_module
+    from nonebot_plugin_trade.__main__ import build_rank_text
+    from nonebot_plugin_trade.market import rank_holdings
+
+    monkeypatch.setattr(trade_config_module.config, "trade_rank_size", 2)
+    entries = rank_holdings(
+        [
+            make_holding(user_id="rank-u1", total_bought=1000.0, total_sold=1500.0),
+            make_holding(user_id="rank-u2", total_bought=1000.0, total_sold=1200.0),
+            make_holding(user_id="rank-me", total_bought=1000.0, total_sold=1100.0),
+        ],
+        10.0,
+        reverse=True,
+    )
+    text = await build_rank_text(
+        "rank-me",
+        entries,
+        {"rank-u1": "小满", "rank-u2": "阿岚", "rank-me": "我"},
+        reverse=True,
+    )
+
+    assert "📊 Moonlark 证券交易所 · 收益排行榜（反向）" in text
+    # 反向榜里收益率最低的「我」排第 1，收益率最高的「小满」排最后
+    assert "🥇 1. 我  +10.00% · 盈亏 +100.00（买入 1,000.00 / 卖出 1,100.00）" in text
+    assert "2. 阿岚  +20.00% · 盈亏 +200.00（买入 1,000.00 / 卖出 1,200.00）" in text
+    assert "仅显示前 2 名，共 3 人上榜。" in text
+    assert "你的反向排名：第 1 名 · +10.00%（盈亏 +100.00，买入 1,000.00 / 卖出 1,100.00）" in text
+
+
+@pytest.mark.asyncio
+async def test_parse_rank_order_accepts_reverse_aliases():
+    from nonebot_plugin_trade.__main__ import _parse_rank_order
+
+    assert _parse_rank_order("") is False
+    assert _parse_rank_order("  ") is False
+    assert _parse_rank_order("reverse") is True
+    assert _parse_rank_order(" Reverse ") is True
+    assert _parse_rank_order("r") is True
+    assert _parse_rank_order("asc") is None
+
+
+@pytest.mark.asyncio
+async def test_render_ranking_image_reverse_uses_reverse_title(monkeypatch: pytest.MonkeyPatch):
+    from nonebot_plugin_trade import ranking as trade_ranking
+    from nonebot_plugin_trade.market import rank_holdings
+
+    captured: dict[str, object] = {}
+
+    async def fake_generate_image(
+        ranked_data: list[dict[str, object]],
+        user_id: str,
+        title: str,
+        limit: int = 7,
+    ) -> bytes:
+        captured.update(ranked_data=ranked_data, user_id=user_id, title=title, limit=limit)
+        return b"rank-png"
+
+    monkeypatch.setattr(trade_ranking, "generate_image", fake_generate_image)
+    entries = rank_holdings(
+        [
+            make_holding(user_id="rank-win", total_bought=1000.0, total_sold=1500.0),
+            make_holding(user_id="rank-lose", total_bought=1000.0, total_sold=400.0),
+        ],
+        10.0,
+        reverse=True,
+    )
+
+    assert await trade_ranking.render_ranking_image(entries, "tester", reverse=True) == b"rank-png"
+    assert "反向" in str(captured["title"])
+    assert [data["user_id"] for data in captured["ranked_data"]] == ["rank-lose", "rank-win"]
 
 
 @pytest.mark.asyncio
@@ -1144,7 +1257,10 @@ def test_rank_subcommand_parses():
 
     command = trade.command()
     assert command.parse("/trade rank").matched
+    assert command.parse("/trade rank reverse").matched
+    assert command.parse("/trade rank r").matched
     assert command.parse("/trade ranking").matched
+    assert command.parse("/trade ranking reverse").matched
     assert command.parse("/trade").matched
 
 
@@ -1208,6 +1324,25 @@ async def test_trade_keyboard_buttons():
     assert [button.flag for button in buttons] == ["input", "enter", "input", "enter", "enter"]
     assert buttons[0].label == "按钮"
     assert buttons[2].label == "按钮"
+
+
+@pytest.mark.asyncio
+async def test_trade_panel_keyboard_includes_all_commands_button():
+    """交易面板键盘末尾附带一个查看全部指令的按钮，结果消息的键盘不附带"""
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    with (
+        patch.object(trade_main.lang, "text", new=AsyncMock(return_value="按钮")),
+        patch.object(trade_main, "get_command_prefix", return_value="/"),
+    ):
+        panel_buttons = await trade_main.build_trade_keyboard("10001", include_help=True)
+        result_buttons = await trade_main.build_trade_keyboard("10001")
+
+    assert [button.text for button in panel_buttons][-1] == "/help"
+    assert panel_buttons[-1].label == "按钮"
+    assert panel_buttons[-1].flag == "enter"
+    assert len(panel_buttons) == 6
+    assert len(result_buttons) == 5
 
 
 @pytest.mark.asyncio
@@ -1541,13 +1676,20 @@ async def test_send_panel_appends_chart_image_markdown_for_qq(monkeypatch: pytes
     class FakeQQBot:
         pass
 
-    sent: dict[str, str] = {}
+    sent: dict[str, object] = {}
 
     async def fake_create_image_markdown(_chart: bytes, _bot: object) -> str:
         return "![K 线](qqbot-media://example)"
 
-    async def fake_send_trade_text_with_keyboard(_bot: object, _event: object, _user_id: str, text: str) -> None:
+    async def fake_send_trade_text_with_keyboard(
+        _bot: object,
+        _event: object,
+        _user_id: str,
+        text: str,
+        include_help: bool = False,
+    ) -> None:
         sent["text"] = text
+        sent["include_help"] = include_help
 
     monkeypatch.setattr(trade_main, "QQBot", FakeQQBot)
     monkeypatch.setattr(trade_main, "create_image_markdown", fake_create_image_markdown)
@@ -1555,8 +1697,9 @@ async def test_send_panel_appends_chart_image_markdown_for_qq(monkeypatch: pytes
 
     await trade_main.send_panel(FakeQQBot(), MagicMock(), "panel-user", make_panel_data(), b"chart")
 
-    assert sent["text"].startswith("## 📈 Moonlark 证券交易所")
-    assert sent["text"].endswith("![K 线](qqbot-media://example)")
+    assert str(sent["text"]).startswith("## 📈 Moonlark 证券交易所")
+    assert str(sent["text"]).endswith("![K 线](qqbot-media://example)")
+    assert sent["include_help"] is True
 
 
 def test_panel_change_uses_previous_close_when_gap_down():
