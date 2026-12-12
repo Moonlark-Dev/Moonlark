@@ -21,7 +21,7 @@ from ...lang import lang
 from ...models import AgentEvent, DiaryPost, DiaryProcessResponse, PrivateChatSession
 from ...utils.status_manager import get_status_manager
 from .blog_writer import BlogWriter
-from .event_collector import event_collector, format_events_only
+from .event_collector import event_collector, format_events_only, get_event_forget_before
 from .planner import Planner
 from .proactive_chat_ctrl import ProactiveChatController
 from .sleep_controller import SleepController
@@ -256,7 +256,9 @@ class MoonlarkMain:
         """获取会话初始化时需要的上下文"""
         parts = []
 
-        events = await event_collector.get_session_events(session_id)
+        # 用户执行 /chat reset 后，重置前的事件摘要不再注入新上下文；没有游标时不过滤
+        forget_before = await get_event_forget_before(session_id)
+        events = await event_collector.get_session_events(session_id, since=forget_before)
         if events:
             event_texts = []
             now = datetime.now()
