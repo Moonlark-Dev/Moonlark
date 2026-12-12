@@ -1222,6 +1222,20 @@ class MessageProcessor:
         user = await get_user(await get_main_account(str(adapter_user_id)))
         return bool(user.get_config_key("intimate_interaction_prompt_beta", default=False))
 
+    async def is_private_face_to_face_enabled(self) -> bool:
+        """读取用户的 larkuser 设置 private_face_to_face（默认 False）
+
+        仅私聊生效。该开关目前没有用户指令入口，留给后续设置入口/管理端写入；
+        开启后 System Prompt 会切换到「面对面」场景。
+        """
+        if self.session.get_session_type() != "private":
+            return False
+        adapter_user_id = getattr(self.session, "adapter_user_id", None)
+        if not adapter_user_id:
+            return False
+        user = await get_user(await get_main_account(str(adapter_user_id)))
+        return bool(user.get_config_key("private_face_to_face", default=False))
+
     async def generate_system_prompt(self) -> OpenAIMessage:
         is_private = self.session.get_session_type() == "private"
         # Gemini 模式下图片除了内嵌进上下文，还可能因为安全策略被拦下、替换成
@@ -1238,6 +1252,8 @@ class MessageProcessor:
             session_nickname=getattr(self.session, "nickname", None),
             interaction_mode=await self.get_interaction_mode(),
             intimate_interaction_prompt_beta=await self.is_intimate_interaction_prompt_beta_enabled(),
+            private_face_to_face=await self.is_private_face_to_face_enabled(),
+            reaction_supported=not is_private and self.session.is_napcat_bot(),
         )
 
     async def generate_session_info(self) -> str:
