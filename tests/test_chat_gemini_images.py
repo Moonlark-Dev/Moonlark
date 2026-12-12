@@ -135,9 +135,10 @@ async def test_system_prompt_includes_dual_image_format_in_gemini_mode(
     monkeypatch.setattr(processor_module, "get_model_provider", fake_provider)
     processor = SimpleNamespace(
         ENABLE_EMBEDDED_IMAGE=True,
-        session=SimpleNamespace(get_session_type=lambda: "group", session_id="qq_1"),
+        session=SimpleNamespace(get_session_type=lambda: "group", session_id="qq_1", is_napcat_bot=lambda: False),
         get_interaction_mode=AsyncMock(return_value="standard"),
         is_intimate_interaction_prompt_beta_enabled=AsyncMock(return_value=False),
+        is_private_face_to_face_enabled=AsyncMock(return_value=False),
     )
 
     message = await processor_module.MessageProcessor.generate_system_prompt(processor)
@@ -145,6 +146,8 @@ async def test_system_prompt_includes_dual_image_format_in_gemini_mode(
     assert message == {"role": "system", "content": "系统提示"}
     assert captured["image_placeholder"] is True
     assert captured["dual_image_format"] is True
+    assert captured["private_face_to_face"] is False
+    assert captured["reaction_supported"] is False
 
 
 async def test_system_prompt_single_image_format_in_openai_mode(
@@ -166,9 +169,10 @@ async def test_system_prompt_single_image_format_in_openai_mode(
     monkeypatch.setattr(processor_module, "get_model_provider", fake_provider)
     processor = SimpleNamespace(
         ENABLE_EMBEDDED_IMAGE=True,
-        session=SimpleNamespace(get_session_type=lambda: "group", session_id="qq_1"),
+        session=SimpleNamespace(get_session_type=lambda: "group", session_id="qq_1", is_napcat_bot=lambda: False),
         get_interaction_mode=AsyncMock(return_value="standard"),
         is_intimate_interaction_prompt_beta_enabled=AsyncMock(return_value=False),
+        is_private_face_to_face_enabled=AsyncMock(return_value=False),
     )
 
     await processor_module.MessageProcessor.generate_system_prompt(processor)
