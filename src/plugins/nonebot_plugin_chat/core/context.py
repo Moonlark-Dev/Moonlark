@@ -437,6 +437,29 @@ class ChatContext:
     def invalidate_cached_messages(self) -> None:
         self._cached_messages = None
 
+    def find_sent_message(self, message_id: str) -> Optional[ContextMessage]:
+        """按平台消息 ID 找到一条自己发送的展示消息
+
+        只有 ``self`` 为真的展示消息才算「自己发送的」：被拦截的用户消息同样是
+        display_only，但它的 ``message_id`` 属于用户，不能被当成可以撤回的对象。
+        """
+        if not message_id:
+            return None
+        for message in self._messages:
+            if not message.is_display_only or not isinstance(message.data, dict):
+                continue
+            if message.data.get("self") and str(message.data.get("message_id") or "") == message_id:
+                return message
+        return None
+
+    async def remove_display_message(self, message_id: str) -> bool:
+        """删除一条自己发送的展示消息（不进入 LLM 消息列表）"""
+        message = self.find_sent_message(message_id)
+        if message is None:
+            return False
+        await self._delete_messages([message])
+        return True
+
     @property
     def current_block_id(self) -> int:
         return self._block_id

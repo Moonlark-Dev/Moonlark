@@ -493,6 +493,9 @@ poke:
 message:
   deleted: "消息已撤回。"
   delete_failed: "当前平台不支持撤回消息。"
+  delete_not_found: 找不到这条消息。你只能撤回本会话中由你自己发送的消息，消息 ID 来自 send_message 的返回值。
+  delete_error: "撤回消息失败：{}"
+  delete_refunded: "\n已退还这条消息实际消耗的 Token {}，当前 Token: {}"
   token: "\nToken 剩余: {} (-{})"
   sent: |
     消息发送成功(消息ID: {})。
