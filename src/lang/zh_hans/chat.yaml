@@ -140,6 +140,24 @@ command:
     current_on: 当前群聊回复增强已开启，使用 {__prefix__}chat enhance off 关闭。
     current_off: 当前群聊回复增强已关闭，使用 {__prefix__}chat enhance on 开启。
     enabled_provider_warning: 已开启群聊回复增强。当前会话正在使用 {} Provider，回复增强仅在使用 OpenAI Provider 时生效。
+  admin:
+    group_only: 群管理功能仅能在群聊中使用（{__prefix__}chat admin on|off）。
+    no_permission: 权限不足，仅群主或管理员可以使用此指令。
+    not_admin: Moonlark 不是本群管理员，无法开启群管理功能。
+    enabled: 已开启群管理功能：现在可以撤回群成员的消息、禁言和解禁群成员。
+    disabled: 已关闭群管理功能。
+    current_on: 当前群管理功能已开启，使用 {__prefix__}chat admin off 关闭。
+    current_off: 当前群管理功能已关闭，使用 {__prefix__}chat admin on 开启（要求 Moonlark 是群管理员）。
+  announcement:
+    group_only: 群公告缓存功能仅能在群聊中使用（{__prefix__}chat announcement on|off|refresh）。
+    enabled: 已开启群公告缓存并刷新了群公告。
+    enabled_empty: 已开启群公告缓存，当前群没有公告。
+    disabled: 已关闭群公告缓存。
+    current_on: 当前群公告缓存已开启，使用 {__prefix__}chat announcement off 关闭，或使用 {__prefix__}chat announcement refresh 刷新。
+    current_off: 当前群公告缓存已关闭，使用 {__prefix__}chat announcement on 开启。
+    refreshed: 已刷新群公告缓存。
+    refreshed_empty: 已刷新群公告缓存，当前群没有公告。
+    refresh_failed: 刷新群公告缓存失败：{}
   mode:
     name:
       passionate: 热情
@@ -237,6 +255,8 @@ help:
   usage20: chat model default [会话ID] (恢复全局默认模型 Provider，带会话ID时该会话恢复跟随全局[SU])
   usage21: chat enhance <on|off> (在群聊中开启或关闭回复增强)
   usage22: chat stream <on|off> (在私聊中开启或关闭实验性流式发送，默认关闭，与 gal-mode 互斥)
+  usage23: chat admin <on|off> (开启或关闭群管理功能，需要 Moonlark 是群管理员[仅群主/管理员])
+  usage24: chat announcement <on|off|refresh> (开启、关闭或刷新群公告缓存[仅群主/管理员])
 
 help_gal_mode:
   description: 私聊备选回复
@@ -559,6 +579,16 @@ interaction:
   not_found: "未找到该交互请求，可能已过期或已被处理。"
 
 tools_desc:
+  mute_member:
+    admin_disabled: 群管理功能未开启，无法禁言群成员。
+    invalid_duration: 禁言时长无效，请提供大于 0 的分钟数。
+    user_not_found: 未找到昵称为 {} 的群友。
+    failed: 禁言群成员失败：{}
+    success: 已禁言 {} {} 分钟。
+  unmute_member:
+    admin_disabled: 群管理功能未开启，无法解除群成员禁言。
+    failed: 解除群成员禁言失败：{}
+    success: 已解除 {} 的禁言。
   calculate_luck_value:
     user_not_found: "未找到昵称为 {} 的群友。"
     result: "{} 的人品值是 {}。"
