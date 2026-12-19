@@ -118,7 +118,7 @@ command:
   switch_private:
     enabled: 私聊 Chat 功能已启用
     disabled: 私聊 Chat 功能已禁用
-  private_only_switch: 私聊中仅支持 chat stream / chat on / chat off / chat switch / chat reset 命令。
+  private_only_switch: 私聊中仅支持 chat stream / chat on / chat off / chat switch / chat reset / chat setting 命令。
   stream:
     private_only: 流式发送（实验性功能）仅支持在私聊中使用（{__prefix__}chat stream on|off）。
     enabled: 已开启私聊流式发送（实验性功能，可能出现消息重复等问题）。
@@ -148,6 +148,55 @@ command:
     current: 当前互动模式：{}。可用 {__prefix__}chat mode <passionate|standard|silent> 切换。
     unchanged: 当前已是{}模式，无需切换。
     changed: 已切换到{}模式，当前会话的所有上下文已重置。
+  setting:
+    no_permission: 权限不足，只有群管理员或群主可以调整设置。
+    permission_label: 权限检查：{}
+    permission_admin: ✅ 你是群管理员或群主，可以调整当前会话的设置。
+    permission_member: ❌ 你不是群管理员或群主，只能查看当前会话的设置。
+    permission_private: ✅ 私聊中你可以调整自己的设置。
+    title: Chat 设置
+    title_md: |
+      ## Chat 设置
+      > {}
+    switch: 功能开关
+    mode: 预设模式
+    enhance: 回复增强
+    stream: 流式发送
+    gal_mode: 备选回复
+    item: "{}：{}"
+    item_md: "- {}：{}"
+    footer: 使用 {__prefix__}chat setting <设置项> 查看并修改。
+    footer_md: 点击设置项的值即可修改。
+    invalid: 未知的设置项：{}。当前会话可用的设置项：{}
+    option_on: 开启
+    option_off: 关闭
+    detail:
+      title: Chat 设置 · {}
+      title_md: |
+        ## Chat 设置 · {}
+        > 当前值：{}
+      current: 当前值：{}
+      hint: 使用以下指令切换：
+      hint_md: 点击选项切换：
+      option: "{}：{}"
+      option_md: "- {}"
+      current_mark: " · 当前"
+      back: 使用 {__prefix__}chat setting 返回设置列表。
+      back_md: '<qqbot-cmd-input text="{__prefix__}chat setting" show="返回设置" reference="false" />'
+  overview:
+    title: Chat 状态
+    title_md: |
+      ## Chat 状态
+    status: 当前开关状态：{}
+    status_on: 已开启
+    status_off: 已关闭
+    footer: 使用 {__prefix__}chat setting 查看当前设置，使用 {__prefix__}help chat 查看全部用法。
+    footer_md: 点击下方按钮使用常用功能，或输入 {__prefix__}chat setting 查看当前设置。
+    button_setting: 设置
+    button_switch: 切换开关
+    button_mode: 互动模式
+    button_reset: 重置会话
+    button_help: 帮助
   no_argv: 无效参数，请使用 {__prefix__}help chat 获取该命令的使用方法！
   model:
     no_permission: 权限不足，仅超级用户可以使用此命令。
@@ -237,6 +286,7 @@ help:
   usage20: chat model default [会话ID] (恢复全局默认模型 Provider，带会话ID时该会话恢复跟随全局[SU])
   usage21: chat enhance <on|off> (在群聊中开启或关闭回复增强)
   usage22: chat stream <on|off> (在私聊中开启或关闭实验性流式发送，默认关闭，与 gal-mode 互斥)
+  usage23: chat setting [设置项] (查看当前会话的 Chat 设置并进入设置向导)
 
 help_gal_mode:
   description: 私聊备选回复

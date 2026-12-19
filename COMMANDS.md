@@ -455,6 +455,7 @@ Moonlark 投票
 - `/chat model default [会话ID] (恢复全局默认模型 Provider，带会话ID时该会话恢复跟随全局[SU])`
 - `/chat enhance <on|off> (在群聊中开启或关闭回复增强)`
 - `/chat stream <on|off> (在私聊中开启或关闭实验性流式发送，默认关闭，与 gal-mode 互斥)`
+- `/chat setting [设置项] (查看当前会话的 Chat 设置并进入设置向导)`
 ## `decision`: 虚假处分通知
 
 根据群内最近 300 条消息，对指定群员生成一份符合公文格式的虚假处分通知（整活用）。
