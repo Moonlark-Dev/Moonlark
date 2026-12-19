@@ -3,6 +3,7 @@ import time
 
 from fastapi import Request
 from nonebot import get_app
+from nonebot_plugin_larkutils.command import get_command_prefix
 
 from ..config import config
 from ..models import LoginRequest
@@ -24,7 +25,7 @@ async def _(
         "session_id": session_id,
         "activate_code": activate_code,
         "effective_time": config.unused_session_remove_delay,
-        "command_prefix": config.command_start[0],
+        "command_prefix": get_command_prefix(),
     }
 
 
