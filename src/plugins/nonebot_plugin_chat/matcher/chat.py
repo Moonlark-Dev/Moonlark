@@ -52,9 +52,17 @@ from ..utils.provider import (
     set_global_model_provider,
     set_session_model_provider,
 )
+from ..utils.proactive import (
+    DEFAULT_PROACTIVE_TIER,
+    MORE_TIER_MIN_FAVORABILITY,
+    PROACTIVE_TIERS,
+    can_use_tier,
+    get_cooldown_hours,
+    normalize_tier,
+)
 from ..utils.timing_stats import timing_stats_manager
 
-PRIVATE_CHAT_COMMANDS = ("switch", "on", "off", "reset", "model", "stream")
+PRIVATE_CHAT_COMMANDS = ("switch", "on", "off", "reset", "model", "stream", "proactive")
 GROUP_ONLY_CHAT_COMMANDS = ("enhance",)
 
 
@@ -490,6 +498,82 @@ class CommandHandler:
             await lang.finish("command.stream.enabled_gal_disabled", self.user_id)
         await lang.finish("command.stream.enabled" if enabled else "command.stream.disabled", self.user_id)
 
+    async def handle_proactive(self) -> None:
+        """查看权限并设置主动私聊档位：只能在私聊中使用，用户只能设置自己的档位"""
+        if not self.is_private_chat:
+            await lang.finish("command.proactive.private_only", self.user_id)
+
+        from nonebot_plugin_larkuser.utils.user import get_user
+
+        action = self.argv[1].strip().lower() if len(self.argv) > 1 else ""
+        user = await get_user(self.user_id)
+        favorability = user.get_fav()
+        current_tier = normalize_tier(
+            self.private_config.proactive_tier if self.private_config is not None else DEFAULT_PROACTIVE_TIER,
+        )
+        if not action:
+            cooldown_hours = get_cooldown_hours(favorability, current_tier)
+            cooldown_text = (
+                await lang.text("command.proactive.cooldown_infinite", self.user_id)
+                if cooldown_hours == float("inf")
+                else await lang.text("command.proactive.cooldown_hours", self.user_id, f"{cooldown_hours:g}")
+            )
+            can_more = can_use_tier("more", favorability)
+            more_text = (
+                await lang.text("command.proactive.more_allowed", self.user_id)
+                if can_more
+                else await lang.text(
+                    "command.proactive.more_denied",
+                    self.user_id,
+                    round(MORE_TIER_MIN_FAVORABILITY * 1000),
+                )
+            )
+            lines = [
+                await lang.text(
+                    "command.proactive.current",
+                    self.user_id,
+                    current_tier,
+                    await lang.text(f"command.proactive.tier.{current_tier}", self.user_id),
+                ),
+                await lang.text("command.proactive.cooldown", self.user_id, cooldown_text),
+                more_text,
+                await lang.text("command.proactive.usage", self.user_id),
+            ]
+            await self.matcher.finish("\n".join(lines))
+
+        if action not in PROACTIVE_TIERS:
+            await lang.finish("command.proactive.invalid", self.user_id, action, "|".join(PROACTIVE_TIERS))
+        if not can_use_tier(action, favorability):
+            await lang.finish(
+                "command.proactive.more_denied",
+                self.user_id,
+                round(MORE_TIER_MIN_FAVORABILITY * 1000),
+            )
+        if action == current_tier:
+            await lang.finish(
+                "command.proactive.unchanged",
+                self.user_id,
+                action,
+                await lang.text(f"command.proactive.tier.{action}", self.user_id),
+            )
+
+        config = self.private_config
+        if config is None:
+            # 私聊 Chat 默认开启；没有配置记录时新建一条保存档位
+            config = PrivateChatConfig(user_id=self.user_id, enabled=True, proactive_tier=action)
+        else:
+            config.proactive_tier = action
+        self.private_config = config
+        await self.session.merge(config)
+        await self.session.commit()
+        logger.info(f"用户 {self.user_id} 的主动私聊档位已设置为 {action}")
+        await lang.finish(
+            "command.proactive.changed",
+            self.user_id,
+            action,
+            await lang.text(f"command.proactive.tier.{action}", self.user_id),
+        )
+
     async def handle_enhance(self) -> None:
         """处理群聊回复增强开关：不带参数时展示当前状态"""
         if self.is_private_chat:
@@ -586,6 +670,8 @@ class CommandHandler:
                 await self.handle_model()
             case "stream":
                 await self.handle_stream()
+            case "proactive":
+                await self.handle_proactive()
             case "enhance":
                 await self.handle_enhance()
             case "compact":

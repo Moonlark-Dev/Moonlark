@@ -107,6 +107,62 @@ async def test_get_candidates_filters_ineligible() -> None:
     assert skipped == {"favorability": 2, "cooldown": 1, "user_active": 2, "unreplied": 1}
 
 
+async def test_get_candidates_respects_proactive_tier() -> None:
+    """档位影响冷却：more 更短、less 更长、off 不主动私聊；more 门槛不足时回退 standard"""
+    from nonebot_plugin_chat.core.ego import proactive_chat_ctrl as ctrl
+    from nonebot_plugin_chat.models import PrivateChatSession
+
+    now = datetime.now(timezone.utc).timestamp()
+    # (user_id, tier, fav, 最后主动私聊距现在小时数, 是否应入选)
+    cases = [
+        ("u_more", "more", 0.5, 13.0, True),  # more：12h 冷却，13h 前发过 → 入选
+        ("u_standard", "standard", 0.5, 13.0, False),  # standard：24h 冷却，仍在冷却
+        ("u_less", "less", 0.5, 49.0, True),  # less：48h 冷却，49h 前发过 → 入选
+        ("u_off", "off", 0.5, None, False),  # off：不主动私聊
+        ("u_low_more", "more", 0.1, 80.0, True),  # 好感度不足 more 门槛，按 standard 的 72h 冷却
+    ]
+
+    sessions = [
+        PrivateChatSession(
+            user_id=user_id,
+            session_key=f"qq_{user_id}",
+            bot_id="bot1",
+            last_message_time=0.0,
+            last_proactive_message_time=None if last_proactive is None else now - last_proactive * 3600,
+            unreplied_count=0,
+        )
+        for user_id, _, _, last_proactive, _ in cases
+    ]
+    configs = [SimpleNamespace(user_id=user_id, proactive_tier=tier) for user_id, tier, _, _, _ in cases]
+    results = [
+        SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: sessions)),
+        SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: configs)),
+    ]
+    fake_db_session = SimpleNamespace(execute=AsyncMock(side_effect=results))
+    session_cm = AsyncMock()
+    session_cm.__aenter__.return_value = fake_db_session
+
+    def fake_get_user(user_id: str):
+        info = next(c for c in cases if c[0] == user_id)
+        return SimpleNamespace(
+            get_nickname=lambda: info[0],
+            get_fav=lambda: info[2],
+            get_display_fav=lambda: round(info[2] * 1000),
+        )
+
+    with (
+        patch.object(ctrl, "get_session", return_value=session_cm),
+        patch.object(ctrl, "get_available_bot_ids", AsyncMock(return_value={"bot1"})),
+        patch.object(ctrl.config, "proactive_chat_user_active_cooldown_hours", 12.0),
+        patch("nonebot_plugin_larkuser.utils.user.get_user", side_effect=fake_get_user),
+    ):
+        controller = ctrl.ProactiveChatController(moonlark_main=None)  # type: ignore[arg-type]
+        candidates, skipped = await controller._get_candidates()  # noqa: SLF001
+
+    assert set(candidates) == {c[0] for c in cases if c[4]}
+    assert skipped == {"favorability": 0, "cooldown": 1, "user_active": 0, "unreplied": 0, "off": 1}
+
+
 async def test_check_and_send_skips_when_all_users_just_chatted() -> None:
     """所有用户都在私聊静默期内时，不进行 LLM 决策，也不发送任何主动私聊"""
     from nonebot_plugin_chat.core.ego import proactive_chat_ctrl as ctrl
