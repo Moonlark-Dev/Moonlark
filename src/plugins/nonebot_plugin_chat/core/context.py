@@ -394,6 +394,9 @@ class ChatContext:
         self._save_task: Optional[asyncio.Task] = None
         self._restored = False
         self._on_lock_timeout: Optional[Callable[[], Awaitable[None]]] = None
+        # 不写入 context 的请求（记忆整理轮次）也会刷新 provider 前缀缓存，
+        # 单独记下最近一次这种请求的时间，供滑动窗口判断缓存是否已经过期。
+        self._last_external_request_time: Optional[datetime] = None
 
     # ------------------------------------------------------------------
     # 基本信息
@@ -625,6 +628,7 @@ class ChatContext:
         self._next_block_id = 2
         self._block_message_count = 0
         self._unsummarized_blocks = []
+        self._last_external_request_time = None
 
         system_prompt = await self.session.processor.generate_system_prompt()
         await self._commit(
@@ -1137,9 +1141,19 @@ class ChatContext:
     # ------------------------------------------------------------------
 
     async def last_request_time(self) -> Optional[datetime]:
-        """上一次请求的时间：最后一条带 request id 的消息的 timestamp"""
+        """上一次请求的时间：最后一条带 request id 的消息的 timestamp
+
+        记忆整理轮次不写入 context，但它同样是一次发往 provider 的请求，会刷新前缀
+        缓存，因此也把 :meth:`record_request_time` 记下的时间算进来。
+        """
         timestamps = [message.timestamp for message in self._messages if message.request_id]
+        if self._last_external_request_time is not None:
+            timestamps.append(self._last_external_request_time)
         return max(timestamps) if timestamps else None
+
+    def record_request_time(self, timestamp: Optional[datetime] = None) -> None:
+        """记录一次不写入 context 的请求时间（记忆整理轮次，用于刷新缓存有效期）"""
+        self._last_external_request_time = timestamp or datetime.now()
 
     async def run_sliding_window(self, idle_seconds: float = SLIDING_WINDOW_IDLE_SECONDS) -> bool:
         """provider 缓存过期后清理不再相关的历史 block

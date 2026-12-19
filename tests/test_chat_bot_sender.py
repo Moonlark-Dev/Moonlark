@@ -259,7 +259,7 @@ def _process_messages_processor() -> Any:
         blocked=False,
         generate_additional_prompt=AsyncMock(return_value="[additional_info]"),
         build_message_content=lambda msg_str, images: [{"type": "text", "text": msg_str}],
-        _get_pending_notes_text=lambda: "",
+        pending_note_message_count=0,
     )
 
 

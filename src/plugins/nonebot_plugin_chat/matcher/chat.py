@@ -524,16 +524,18 @@ class CommandHandler:
 
         session = groups[target_session_id]
 
-        # 如果有缓存消息，先分析待定笔记
+        # 如果还有新消息或待定笔记，先执行一次「生成待定笔记 + 记忆整理」轮次
+        pending_result = None
         if session.cached_messages:
-            await session.processor.analyze_pending_notes()
+            pending_result = await session.processor.run_pending_note_cycle(push_result=False, force_generate=True)
             await lang.send("command.compact.pending_notes_analyzed", self.user_id)
 
         # 重置上下文（保存现有记录并换用新的 context index）
         await session.processor.openai_messages.reset_context()
 
-        # 重新注入待定笔记
-        await session.processor._inject_pending_notes_to_openai_messages()
+        # 整理结果作为事件推送到重置后的上下文（trigger mode 为 none）
+        if pending_result is not None:
+            await session.processor.post_pending_note_result(pending_result)
 
         await lang.finish("command.compact.success", self.user_id, target_session_id)
 

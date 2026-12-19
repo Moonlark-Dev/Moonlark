@@ -446,7 +446,7 @@ class ToolManager:
         subject = (note_check_result["subject"] or "").strip()
         if error_text := await self._validate_note_subject(note_type, subject):
             return error_text
-        await note_manager.create_note(
+        note = await note_manager.create_note(
             content=text,
             keywords=keywords or "",
             expire_hours=expire_hours or 87600,
@@ -454,6 +454,9 @@ class ToolManager:
             subject=subject,
             private=bool(note_check_result["private"]),
         )
+        record = getattr(self.processor, "record_memory_round_note", None)
+        if callable(record):
+            record(note)
 
     async def apply_pending_note(self, note_id: int) -> str:
         """应用一条待定笔记到永久存储
@@ -489,7 +492,7 @@ class ToolManager:
             return error_text
 
         note_manager = await get_context_notes(self.processor.session.session_id)
-        await note_manager.create_note(
+        note = await note_manager.create_note(
             content=content,
             keywords=keywords or "",
             expire_hours=expire_hours or 87600,
@@ -497,6 +500,9 @@ class ToolManager:
             subject=subject,
             private=bool(note_check_result["private"]),
         )
+        record = getattr(self.processor, "record_memory_round_note", None)
+        if callable(record):
+            record(note)
         self.processor.pending_notes.pop(note_id, None)
 
         return await self.text("pending_note.applied", note_id, content)

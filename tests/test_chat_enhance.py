@@ -236,7 +236,6 @@ def _make_send_processor(enhanced_result: tuple[str, bool], sent: list[tuple[str
     processor.important_turn_quota = False
     processor.consecutive_message_count = 0
     processor._deliver_message = AsyncMock(return_value="msg-id")
-    processor._format_pending_notes_for_tool_result = lambda: ""
     return processor
 
 
@@ -288,7 +287,6 @@ async def test_send_message_without_enhancer_attribute_still_works() -> None:
     processor.important_turn_quota = False
     processor.consecutive_message_count = 0
     processor._deliver_message = AsyncMock(return_value="msg-id")
-    processor._format_pending_notes_for_tool_result = lambda: ""
 
     await MessageProcessor.send_message(processor, "原始消息")
 
