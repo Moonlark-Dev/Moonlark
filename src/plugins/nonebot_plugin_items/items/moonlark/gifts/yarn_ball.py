@@ -8,7 +8,8 @@ from ....lang import lang
 
 class YarnBall(GiftItem):
 
-    fav_value: float = 0.00015
+    # 商店售价 300vi；1 展示值约合 100vi，故为 +3。
+    fav_value: float = 0.003
 
     def setupLang(self) -> None:
         self.lang = lang

@@ -8,7 +8,8 @@ from ....lang import lang
 
 class CatnipPouch(GiftItem):
 
-    fav_value: float = 0.00015
+    # 商店售价 450vi；1 展示值约合 100vi，故为 +4.5。
+    fav_value: float = 0.0045
 
     def setupLang(self) -> None:
         self.lang = lang

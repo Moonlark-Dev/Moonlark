@@ -56,6 +56,10 @@ AUTO_SIGN_TICKET_REWARD_DAYS = 5
 # 签到 VimCoin 公式中连续签到天数的封顶值
 SIGN_VIM_DAY_CAP = 15
 
+# 每日签到的好感度奖励（展示值 +1）。补签按漏签天数补发同样的数量，
+# 与 chat 提示词「每 1 点增长代表一次日常互动」对齐；霉运 buff 另行减半。
+SIGN_FAV_PER_DAY = 0.001
+
 # 新用户签到福利：前 SIGN_NEW_USER_BONUS_TIMES 次使用签到（按累计签到次数算，不受断签影响），
 # 每次额外获得 SIGN_NEW_USER_BONUS_VIM VimCoin。此前已经注册但从未签到的用户同样算新用户。
 SIGN_NEW_USER_BONUS_TIMES = 3
@@ -203,7 +207,7 @@ async def _calc_sign_fav(user_id: str) -> dict:
     user = await get_user(user_id, writable=True)
     origin = user.get_display_fav()
     # 霉运 buff：签到获得的好感度按层数减半
-    fav = 0.001 * await get_bad_luck_multiplier(user_id)
+    fav = SIGN_FAV_PER_DAY * await get_bad_luck_multiplier(user_id)
     await user.add_fav(fav)
     return {
         "text": await lang.text("image.fav", user_id),
@@ -329,7 +333,7 @@ async def perform_sign(
             got_vim += (await _calc_sign_vim(user_id, day_count))["add"]
             got_exp += (await _calc_sign_exp(user_id, day_count))["add"]
         user = await get_user(user_id, writable=True)
-        await user.add_fav(0.001 * missed_days * await get_bad_luck_multiplier(user_id))
+        await user.add_fav(SIGN_FAV_PER_DAY * missed_days * await get_bad_luck_multiplier(user_id))
         resign_result = {"days": missed_days, "vim": round(got_vim, 1), "exp": got_exp, "cost": resign_cost or 0}
 
     # ====== 连续签到奖励：每连续签到 5 天奖励一张自动签到券 ======

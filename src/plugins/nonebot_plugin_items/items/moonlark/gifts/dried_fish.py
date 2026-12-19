@@ -8,7 +8,8 @@ from ....lang import lang
 
 class DriedFish(GiftItem):
 
-    fav_value: float = 0.00015
+    # 商店售价 200vi；1 展示值约合 100vi，故为 +2。
+    fav_value: float = 0.002
 
     def setupLang(self) -> None:
         self.lang = lang
