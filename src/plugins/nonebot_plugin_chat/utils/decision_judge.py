@@ -68,6 +68,21 @@ MAX_PARTICIPANT_OPTIONS = 254  # OpenRouter / Gemini Decision 1 单个选择题�
 STICKER_CONTEXT_MESSAGES = 5  # 提交给 Decisions API 的最近聊天消息条数
 STICKER_MIN_CONFIDENCE = 0.6  # 选表情包的置信度低于该值时不发送
 
+# 额外 Token 申请审核的常量
+UNLIMITED_TOKEN_APPROVAL_THRESHOLD = 0.5  # approved Noul 达到该值才批准申请
+UNLIMITED_TOKEN_APPROVE_REASONS = (
+    "approve_long_reply",
+    "approve_multi_message",
+    "approve_urgent",
+    "approve_continue_conversation",
+)
+UNLIMITED_TOKEN_DENY_REASONS = (
+    "deny_insufficient_reason",
+    "deny_low_activity",
+    "deny_excessive_count",
+    "deny_too_active",
+)
+
 # 好感度评价选项键 -> 分值（与 src/lang/zh_hans/decision.yaml 中 reply.favor_score.criteria 的键一致）
 FAVOR_SCORE_MAP: dict[str, int] = {
     "plus_2": 2,
@@ -545,3 +560,84 @@ async def select_sticker(
         description=_describe_sticker(matched),
         confidence=answer.confidence,
     )
+
+
+@dataclass(slots=True)
+class UnlimitedTokenReview:
+    """一次额外 Token 申请的审核结果"""
+
+    approved: bool
+    reason: str
+
+
+async def review_unlimited_tokens(
+    session: Any,
+    reason: str,
+    message_count: int,
+    current_token: float,
+) -> Optional[UnlimitedTokenReview]:
+    """用 Decisions API 审核 Moonlark 的额外 Token 申请
+
+    Args:
+        session: 当前会话（提供 ``lang_str``、``session_id`` 与最近聊天记录）
+        reason: Moonlark 提交的申请理由
+        message_count: 申请豁免的消息条数（已经过调用方夹取）
+        current_token: 当前 Token 池余额
+
+    Returns:
+        审核结果（``reason`` 为本地化后的理由文本）；Decisions API 不可用或没有取得有效判定时返回 None
+    """
+    state = {
+        "current_token": current_token,
+        "requested_message_count": message_count,
+        "reason": reason,
+        "recent_messages": await session.get_cached_messages_string(length=10, include_self_message=True),
+    }
+    questions: dict[str, Question] = {
+        "approved": noul(
+            lang_ref("apply_unlimited_tokens.review.instructions"),
+            true=lang_ref("apply_unlimited_tokens.review.true_answer"),
+            false=lang_ref("apply_unlimited_tokens.review.false_answer"),
+        ),
+        "reason": choice(
+            lang_ref("apply_unlimited_tokens.review.reason_instructions"),
+            criteria={
+                key: lang_ref(f"apply_unlimited_tokens.review.reason_criteria.{key}")
+                for key in (*UNLIMITED_TOKEN_APPROVE_REASONS, *UNLIMITED_TOKEN_DENY_REASONS)
+            },
+        ),
+    }
+    try:
+        answers = await ask(
+            state,
+            questions,
+            lang_str=session.lang_str,
+            identify="Unlimited Token Review",
+            session_id=session.session_id,
+        )
+    except Exception as e:
+        _log_decision_failure("Token 申请审核", session.session_id, e)
+        return None
+    approved_answer = answers.get("approved")
+    if not isinstance(approved_answer, NoulAnswer):
+        logger.warning(f"[DecisionJudge:{session.session_id}] Token 申请审核没有取得有效判定")
+        return None
+
+    approved = approved_answer.noul >= UNLIMITED_TOKEN_APPROVAL_THRESHOLD
+    # 理由题与是非题分开问，模型可能给出与判定相反的半区选项；此时退回该结果对应的通用理由
+    valid_reasons = UNLIMITED_TOKEN_APPROVE_REASONS if approved else UNLIMITED_TOKEN_DENY_REASONS
+    reason_answer = answers.get("reason")
+    if isinstance(reason_answer, ChoiceAnswer) and reason_answer.choice in valid_reasons:
+        reason_key = f"apply_unlimited_tokens.review.reason_criteria.{reason_answer.choice}"
+    else:
+        reason_key = (
+            "apply_unlimited_tokens.review.approved_reason"
+            if approved
+            else "apply_unlimited_tokens.review.denied_reason"
+        )
+    reason_text = await decision_lang.text(reason_key, session.lang_str)
+    logger.info(
+        f"[DecisionJudge:{session.session_id}] Token 申请审核: "
+        f"approved={approved} (p={approved_answer.noul:.2f}), reason={reason_key}",
+    )
+    return UnlimitedTokenReview(approved=approved, reason=reason_text)
