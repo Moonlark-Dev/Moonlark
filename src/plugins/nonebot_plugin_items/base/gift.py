@@ -26,6 +26,10 @@ class GiftItem(Item, ABC):
     # 计数键最终为 daily_gift_<分组键或物品 ID>，同一分组内当天送过任意一种都算已占用。
     daily_gift_group: str = ""
 
+    def get_daily_gift_key(self) -> str:
+        """每日赠送上限的计数键：填了分组键用分组键，否则按物品 ID 单独计数"""
+        return f"daily_gift_{self.daily_gift_group or self.getLocation().getItemID()}"
+
     def __init__(self, properties: ItemProperties = get_properties()):
         super().__init__(properties)
 

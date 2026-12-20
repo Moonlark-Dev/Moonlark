@@ -153,8 +153,7 @@ async def _(
     daily_limit = gift_item.daily_gift_limit
     if daily_limit:
         today = datetime.now().strftime("%Y-%m-%d")
-        gift_group = gift_item.daily_gift_group or str(gift_item.getLocation().getItemID())
-        config_key = f"daily_gift_{gift_group}"
+        config_key = gift_item.get_daily_gift_key()
         last_gifted_date = user.get_config_key(config_key)
         if last_gifted_date == today:
             await item.unlock_item()

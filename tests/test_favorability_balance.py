@@ -105,6 +105,20 @@ def test_gift_values_follow_shop_prices() -> None:
         assert gift.daily_gift_group == "shop"
 
 
+def test_shop_gifts_share_daily_limit_key_with_cake_separate() -> None:
+    from nonebot_plugin_items.registry import ITEMS
+    from nonebot_plugin_items.registry.registry import ResourceLocation
+
+    fish = ITEMS.getValue(ResourceLocation("moonlark", "dried_fish"))
+    cat_can = ITEMS.getValue(ResourceLocation("moonlark", "cat_can"))
+    cake = ITEMS.getValue(ResourceLocation("moonlark", "cake"))
+
+    # 六种商城礼物用同一个每日计数键，送过任意一种就占满当天的名额
+    assert fish.get_daily_gift_key() == cat_can.get_daily_gift_key() == "daily_gift_shop"
+    # 蛋糕不共享商城礼物的名额，仍按物品 ID 单独计数
+    assert cake.get_daily_gift_key() == "daily_gift_moonlark:cake"
+
+
 def test_cake_and_default_gift_are_calibrated() -> None:
     from nonebot_plugin_items.base.gift import GiftItem
     from nonebot_plugin_items.items.moonlark.cake import Cake
