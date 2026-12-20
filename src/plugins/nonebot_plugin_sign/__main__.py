@@ -141,7 +141,7 @@ async def _calc_sign_exp(user_id: str, sign_days: int) -> dict:
     user = await get_user(user_id, writable=True)
     level = user.get_level()
     origin_exp = user.get_experience()
-    exp = round(random.random() * level / 2 * SIGN_FAV_BASELINE * min(sign_days + 1, 15) + 1)
+    exp = round(random.random() * level / 2 * SIGN_FAV_BASELINE * min(sign_days + 1, 15) + 1)  # nosec B311
     if level <= 4:
         exp = round(exp * 1.3)
     await user.add_experience(exp)
