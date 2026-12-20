@@ -22,6 +22,10 @@ class GiftItem(Item, ABC):
     # 每个自然日最多可以赠送几个；0 表示不限制
     daily_gift_limit: int = 0
 
+    # 每日上限的分组键：留空时按物品 ID 分别计数；多种礼物要共享同一个每日上限时填相同的值。
+    # 计数键最终为 daily_gift_<分组键或物品 ID>，同一分组内当天送过任意一种都算已占用。
+    daily_gift_group: str = ""
+
     def __init__(self, properties: ItemProperties = get_properties()):
         super().__init__(properties)
 

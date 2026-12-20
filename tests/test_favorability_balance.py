@@ -100,6 +100,9 @@ def test_gift_values_follow_shop_prices() -> None:
         (CatCan, "moonlark:cat_can"),
     ):
         assert gift.fav_value * 1000 == pytest.approx(prices[item_id] / 100)
+        # 六种商城礼物共享「每天 1 件」上限，避免高余额玩家一天内集中兑换
+        assert gift.daily_gift_limit == 1
+        assert gift.daily_gift_group == "shop"
 
 
 def test_cake_and_default_gift_are_calibrated() -> None:
@@ -108,9 +111,11 @@ def test_cake_and_default_gift_are_calibrated() -> None:
 
     # 默认礼物 = 1 点，不应回到旧的 +5 点
     assert GiftItem.fav_value * 1000 == pytest.approx(1.0)
-    # 蛋糕成本约 280vi（含 24h 合成），+3 点与「1 点 ≈ 100vi」一致，且每天限 1 个
+    # 蛋糕成本约 280vi（含 24h 合成），+3 点与「1 点 ≈ 100vi」一致，且每天限 1 个；
+    # 它按物品 ID 单独计数，不占用商城礼物的共享上限
     assert Cake.fav_value * 1000 == pytest.approx(3.0)
     assert Cake.daily_gift_limit == 1
+    assert Cake.daily_gift_group == ""
 
 
 async def test_special_fav_item_is_one_point_each(monkeypatch: pytest.MonkeyPatch) -> None:

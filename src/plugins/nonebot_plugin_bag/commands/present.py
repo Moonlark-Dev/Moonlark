@@ -149,11 +149,12 @@ async def _(
 
     user = await get_user(user_id, writable=True)
 
-    # 部分礼物有每日赠送上限（如蛋糕每天只能送一个）
+    # 部分礼物有每日赠送上限：蛋糕每天 1 个，商城礼物六种共享每天 1 件
     daily_limit = gift_item.daily_gift_limit
     if daily_limit:
         today = datetime.now().strftime("%Y-%m-%d")
-        config_key = f"daily_gift_{gift_item.getLocation().getItemID()}"
+        gift_group = gift_item.daily_gift_group or str(gift_item.getLocation().getItemID())
+        config_key = f"daily_gift_{gift_group}"
         last_gifted_date = user.get_config_key(config_key)
         if last_gifted_date == today:
             await item.unlock_item()

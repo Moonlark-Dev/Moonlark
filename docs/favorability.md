@@ -38,8 +38,9 @@ chat 插件注入系统提示词的 `src/prompt/favorability.md.jinja` 是唯一
 | 灵魂耦合（301） | 约 301 天 | 约 130 天 |
 
 活跃日未计礼物：礼物需要消耗 VimCoin，属于有预算上限的额外加速，不应当作
-日常收入。若每日把全部收入都换成礼物，长期速度大约从 2.3 点/天再提高
-0.2~1.5 点/天（取决于等级与好感度带来的 VimCoin 收入）。
+日常收入。商城礼物有「每天合计 1 件」的上限（蛋糕另算、每天 1 个），避免高
+余额玩家在一天内集中兑换；从长期看，若把收入都拿去换礼物，速度大约从
+2.3 点/天再提高 0.2~1.5 点/天（取决于等级与好感度带来的 VimCoin 收入）。
 
 ## 各来源与本次调整
 
@@ -52,7 +53,7 @@ chat 插件注入系统提示词的 `src/prompt/favorability.md.jinja` 是唯一
 | chat AI 评价 | 每档 +0.4 点，每日最多 +5 点 | **每档 +0.1 点，每日最多 +1 点** | 正分冷却 1h / 负分 0.5h；5 次 +2 档或 10 次 +1 档封顶 | `nonebot_plugin_chat/utils/fav_judge.py` |
 | @ 打招呼 | +0.2 点/时段 | **+0.1 点/时段** | 早/下午/晚各一次，≤+0.3 点/天 | `nonebot_plugin_hello/main.py` 的 `AT_GREETING_FAV` |
 | 首次加好友 | +50 点（一次性） | **+5 点（一次性）** | 每个用户一次 | `nonebot_plugin_friend_add/config.py` |
-| 商城礼物 | 全部 +0.15 点，与售价无关 | **按售价定价：1 点 ≈ 100vi**（见下表） | 不限 | `nonebot_plugin_items/items/moonlark/gifts/` |
+| 商城礼物 | 全部 +0.15 点，与售价无关 | **按售价定价：1 点 ≈ 100vi**（见下表） | **六种共享每天 1 件**（`daily_gift_group = "shop"`） | `nonebot_plugin_items/items/moonlark/gifts/` |
 | 蛋糕 | +3 点 | 不变 | 每天最多 1 个 | `nonebot_plugin_items/items/moonlark/cake.py` |
 | `GiftItem` 默认值 | +5 点 | **+1 点** | — | `nonebot_plugin_items/base/gift.py` |
 | `special:fav` 物品 | 1 个 +10 点 | **1 个 +1 点** | 由发放方决定 | `nonebot_plugin_bag/utils/bag.py` 的 `FAV_SPECIAL_ITEM_MULTIPLE` |
@@ -75,6 +76,11 @@ chat 插件注入系统提示词的 `src/prompt/favorability.md.jinja` 是唯一
 蛋糕（100vi + 5 鸡蛋 + 3 牛奶 ≈ 280vi，另有 24 小时合成时间）保持 +3 点，
 就是这条「1 点 ≈ 100vi」基准的来源。
 
+**每日赠送上限**：六种商城礼物共享 `daily_gift_group = "shop"`，合计每天最多
+赠送 1 件——当天送过任意一种后，其它五种也会提示今天已送过。蛋糕按物品 ID
+单独计数，每天 1 个，不占用商城礼物的名额。因此单日送礼最多是 1 件商城礼物 +
+1 个蛋糕（最贵组合为猫罐头 +9 与蛋糕 +3，共 +12 点，需要 900 + 280 ≈ 1180vi）。
+
 ### 为什么这样改
 
 - **chat 评价是核心用途，但不能再高于日常互动太多**：旧上限 +5 点/天相当于
@@ -87,7 +93,8 @@ chat 插件注入系统提示词的 `src/prompt/favorability.md.jinja` 是唯一
 - **打招呼只是零头**：旧值早/下午/晚三次合计 +0.6 点/天，超过半个活跃日；
   新值合计最多 +0.3 点/天。
 - **礼物要有意义但不能白送**：售价与好感度挂钩后，VimCoin 才能成为好感度的
-  合法加速器；高余额玩家可以换得更快，但要付出真实的经济成本。
+  合法加速器；但像之前那样不限次数会让高余额玩家把全部储蓄在一天内换成功效，
+  所以商城礼物六种共享每天 1 件的上限。
 - **`special:fav` 是未注册的隐藏物品**（`items/special/fav.py` 未在 `items` 中注册，
   目前没有发放入口），旧换算 1 个 = +10 点同样不符合 1 点/次互动的量级，一并
   改成 1 个 = +1 点。
@@ -112,8 +119,9 @@ chat 插件注入系统提示词的 `src/prompt/favorability.md.jinja` 是唯一
 
 ## 已知边界 / 未做
 
-- 除蛋糕外，商城礼物**没有新增每日赠送上限**（需要新表或配置记录，属于本次
-  「只调数值」范围之外）；高余额玩家仍可能通过大量购买礼物快速提升。
+- 商城礼物共享每日 1 件上限后，单日仍可用一件猫罐头（900vi）换 +9 点，或花
+  1180vi 换 +12 点（含蛋糕）；这是「1 点 ≈ 100vi」定价的必然结果，经济存量大的
+  玩家仍能靠储蓄加速，只是不能再在一天内无限兑换。
 - 加好友奖励的发放时机没有改：QQ 官方路径在奖励前检查 `is_registered()`，而该
   处理器不会自动注册用户——新用户首次加好友时通常还没注册，+5 可能领不到，
   且仍会被写进 `friends.json`（之后注册也不会补发）。本次只调整了奖励数值。
@@ -125,6 +133,8 @@ chat 插件注入系统提示词的 `src/prompt/favorability.md.jinja` 是唯一
 - chat 评价的每日上限按**当日净变动**计算（负分可以腾出额度，净上限不变），且
   状态读取、记录写入与 `add_fav` 不在同一事务/用户锁内；并发会话理论上可短时
   超额。这是既有实现细节，本次未改动。
+- 现有的每日礼物上限实现（`present.py`）只记录当天是否送过该分组的礼物，
+  不累计 `daily_gift_limit > 1` 时的次数；当前商城礼物与蛋糕的上限都是 1，不受影响。
 - 好感等级判定（`FAV_LEVELS`）仍用原始浮点阈值与展示值四舍五入并存，恰好在
   0.005/0.050/0.150/0.300 附近的边界上可能差 1 点显示档位，属于既有细节。
 - chat 评价的重复消息置信度门控只作用于提升，降低只受冷却与每日上限约束，保持原样。
@@ -141,7 +151,7 @@ chat 插件注入系统提示词的 `src/prompt/favorability.md.jinja` 是唯一
 | 签到与补签好感度 | `src/plugins/nonebot_plugin_sign/__main__.py` 的 `_calc_sign_fav`、补签分支 |
 | 打招呼奖励 | `src/plugins/nonebot_plugin_hello/main.py` 的 `AT_GREETING_FAV` |
 | 首次加好友奖励 | `src/plugins/nonebot_plugin_friend_add/config.py` |
-| 礼物好感度 | `src/plugins/nonebot_plugin_items/items/moonlark/gifts/*.py`（对照 `shop/goods.py` 售价） |
+| 礼物好感度 / 每日上限 | `src/plugins/nonebot_plugin_items/items/moonlark/gifts/*.py` 的 `fav_value`、`daily_gift_limit`、`daily_gift_group`（对照 `shop/goods.py` 售价） |
 | `special:fav` 换算 | `src/plugins/nonebot_plugin_bag/utils/bag.py` 的 `FAV_SPECIAL_ITEM_MULTIPLE` |
 | 档位与解锁门槛 | `src/prompt/favorability.md.jinja`、`nonebot_plugin_larkuser/user/base.py` 的 `FAV_LEVELS`、chat 主动私聊与 rua 门槛 |
 
