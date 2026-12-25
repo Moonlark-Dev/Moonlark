@@ -166,7 +166,7 @@ class PrivateChatConfig(Model):
     enabled: Mapped[bool] = mapped_column(default=True)
     # 私聊备选回复开关，默认关闭（见 core/gal_mode.py）
     gal_mode: Mapped[bool] = mapped_column(Boolean(), default=False, server_default=false())
-    # 私聊流式发送开关（实验性功能），默认关闭；与 gal_mode 互斥（见 core/stream_mode.py）
+    # 私聊流式发送开关（实验性功能），默认关闭；可与 gal_mode 同时开启，自动建议附在最后一条流式消息上
     stream: Mapped[bool] = mapped_column(Boolean(), default=False, server_default=false())
 
 
