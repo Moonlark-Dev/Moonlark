@@ -3878,7 +3878,7 @@ yarl = ">=1.23.0,<2"
 type = "git"
 url = "https://github.com/Moonlark-Dev/adapter-qq.git"
 reference = "HEAD"
-resolved_reference = "d36030602ab5baa6ca5078cebbdff81101771268"
+resolved_reference = "dd438d27ab20732c83a3906f52d1730e1d394031"
 
 [[package]]
 name = "nonebot-plugin-alconna"
