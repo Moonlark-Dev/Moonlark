@@ -10,8 +10,10 @@ from nonebot.adapters.onebot.v11 import (
     NoticeEvent,
 )
 from nonebot.adapters.onebot.v11.event import FriendRecallNoticeEvent, PokeNotifyEvent
+from nonebot.adapters.qq.event import GroupMessageCreateEvent
 from nonebot.log import logger
 from nonebot.matcher import Matcher
+from nonebot.rule import Rule
 from nonebot.typing import T_State
 from nonebot_plugin_alconna import UniMessage, get_target
 from nonebot_plugin_larkuser import get_nickname, get_user
@@ -58,7 +60,32 @@ async def record_private_chat_session(
         await session.commit()
 
 
-@on_message(priority=50, rule=enabled_group, block=False).handle()
+def is_qq_nudge(event: Event) -> bool:
+    """是否为 QQ 官方机器人的群聊戳一戳事件（GROUP_MESSAGE_CREATE，message_type=104）"""
+    return isinstance(event, GroupMessageCreateEvent) and event.nudge is not None
+
+
+async def not_qq_nudge(event: Event) -> bool:
+    return not is_qq_nudge(event)
+
+
+@on_message(priority=40, rule=is_qq_nudge, block=True).handle()
+async def _(
+    event: GroupMessageCreateEvent,
+    bot: Bot,
+    user_id: str = get_user_id(),
+    session_id: str = get_group_id(),
+) -> None:
+    # QQ 官方把戳一戳作为群聊全量消息事件下发（message_type=104，附带 nudge 字段），
+    # 这里按戳一戳事件处理，并刷新 target 以便被动回复使用本次事件的 msg_id。
+    target = get_target(event)
+    session = await create_group_session(session_id, target, bot)
+    session.set_target(target, bot)
+    nickname = await get_nickname(user_id, bot, event)
+    await session.handle_poke(event, nickname)
+
+
+@on_message(priority=50, rule=Rule(enabled_group) & not_qq_nudge, block=False).handle()
 async def _(
     event: Event,
     matcher: Matcher,

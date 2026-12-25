@@ -8,6 +8,7 @@ from typing import Callable, Iterable, Literal, Optional, TypeAlias, overload
 
 from nonebot.adapters import Bot, Event
 from nonebot.adapters.onebot.v11.event import PokeNotifyEvent
+from nonebot.adapters.qq.event import GroupMessageCreateEvent
 from nonebot.log import logger
 from nonebot.typing import T_State
 from nonebot_plugin_alconna import At, Target, Text, UniMessage, get_message_id
@@ -361,10 +362,18 @@ class BaseSession(ABC):
     async def get_user_info(self, user_id: str) -> AdapterUserInfo:
         pass
 
-    async def handle_poke(self, event: PokeNotifyEvent, nickname: str) -> None:
+    async def handle_poke(self, event: PokeNotifyEvent | GroupMessageCreateEvent, nickname: str) -> None:
+        if isinstance(event, GroupMessageCreateEvent):
+            nudge = event.nudge
+            if nudge is None:
+                return
+            target = nudge.to
+            target_name = target.member_nickname or target.username or get_anonymous_default_nickname(target.id)
+            await self.processor.handle_poke(nickname, target_name, to_me=event.is_tome())
+            return
         user = await get_user(str(event.target_id))
         target_nickname = await get_nickname(user.user_id, self.bot, event)
-        await self.processor.handle_poke(nickname, target_nickname, event.is_tome())
+        await self.processor.handle_poke(nickname, target_nickname, to_me=event.is_tome())
 
     def create_pending_interaction(
         self,
