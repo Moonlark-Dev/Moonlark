@@ -2072,4 +2072,3 @@ async def test_web_buy_and_sell_endpoints_execute_and_handle_errors(
     with pytest.raises(HTTPException) as unreg_err:
         await trade_web.post_trade_sell(trade_web.TradeOrderRequest(amount="10"), user_id="10001")
     assert unreg_err.value.status_code == 403
-
