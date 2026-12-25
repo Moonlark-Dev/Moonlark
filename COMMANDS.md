@@ -9,6 +9,22 @@
 
 输入大小与内容，一键生成宾果游戏图片
 - `/bingo [列数] [行数] (开始创建宾果游戏)`
+## `blackjack`: 21点
+
+群聊 2～8 人参与的多人 21 点：抽牌接近点数上限但不能爆牌，每轮结束后按是否爆牌与点数排名扣除生命值，活到最后的人获胜。
+- `/blackjack (查看玩法与操作说明)`
+- `/blackjack create (在当前群聊创建房间)`
+- `/blackjack join (加入当前群聊的房间)`
+- `/blackjack start (房主开始游戏)`
+- `/blackjack draw (抽一张牌)`
+- `/blackjack stand (停牌)`
+- `/blackjack deck (查看牌堆剩余)`
+- `/blackjack auto <on|off> (开关无爆牌风险时自动抽牌)`
+- `/blackjack bot <add|remove> (房主添加或删除人机)`
+- `/blackjack setting <players|cap|hp> <值> (房主修改房间设置)`
+- `/blackjack quit (退出房间；房主退出即解散)`
+- `/blackjack restart (游戏结束后再来一局)`
+- `/blackjack status (查看当前房间或牌桌)`
 ## `boothill`: 波提欧
 
 模仿某被改造的联觉信标对文本进行过滤，仅支持简体中文。

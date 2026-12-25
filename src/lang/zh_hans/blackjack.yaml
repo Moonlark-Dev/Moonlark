@@ -1,0 +1,239 @@
+help:
+  description: 21点
+  details: |
+    群聊 2～8 人参与的多人 21 点：抽牌接近点数上限但不能爆牌，每轮结束后按是否爆牌与点数排名扣除生命值，活到最后的人获胜。
+  usage1: blackjack (查看玩法与操作说明)
+  usage2: blackjack create (在当前群聊创建房间)
+  usage3: blackjack join (加入当前群聊的房间)
+  usage4: blackjack start (房主开始游戏)
+  usage5: blackjack draw (抽一张牌)
+  usage6: blackjack stand (停牌)
+  usage7: blackjack deck (查看牌堆剩余)
+  usage8: blackjack auto <on|off> (开关无爆牌风险时自动抽牌)
+  usage9: blackjack bot <add|remove> (房主添加或删除人机)
+  usage10: blackjack setting <players|cap|hp> <值> (房主修改房间设置)
+  usage11: blackjack quit (退出房间；房主退出即解散)
+  usage12: blackjack restart (游戏结束后再来一局)
+  usage13: blackjack status (查看当前房间或牌桌)
+
+rules:
+  title_md: "### 21点玩法说明"
+  title_plain: "【21点玩法说明】"
+  body_md: |
+    **目标**：接近点数上限但不要爆牌，成为最后的幸存者。
+
+    1. 人数：{0}～{1} 人（可添加人机）；默认房间人数上限 {2} 人。
+    2. 点数：A 可算 1 或 11，2～10 按面值，J/Q/K 算 10。每名玩家的初始点数上限由房主设置，范围 {3}～{4}（不可高于预期最高值 21，默认 {5}）。
+    3. 生命：每名玩家初始生命值由房主设置，范围 {6}～{7}（默认 {8}），生命值归零即出局。
+    4. 流程：每轮开始每人发 {9} 张牌；每个回合所有玩家同时选择**抽牌**或**停牌**（在发牌前可以更改选择）。
+       全部决定后同时发牌，抽牌结果会列出新抽到的牌、新的总点数和爆牌率；停牌的玩家本轮跳过。
+       获得「无爆牌风险时自动抽牌」特性的玩家（默认开启）在怎么抽都不会爆牌时会自动抽牌。
+    5. 结算：一轮结束时，**爆牌**的玩家扣 1 点生命；未爆牌且至少有 2 人未爆牌时，**点数最低**的玩家扣 1 点生命。
+       剩余存活玩家不少于 2 人时进入下一轮，否则游戏结束。
+    6. 回合超时：{10} 秒内没有选择会被自动停牌。
+    7. 奖励：参与本局获得 {11} VimCoin，最终获胜者额外获得 {12} VimCoin（人机不发放奖励）。
+  body_plain: |
+    目标：接近点数上限但不要爆牌，成为最后的幸存者。
+    1. 人数：{0}～{1} 人（可添加人机）；默认房间人数上限 {2} 人。
+    2. 点数：A 可算 1 或 11，2～10 按面值，J/Q/K 算 10。初始点数上限范围 {3}～{4}（不可高于 21，默认 {5}）。
+    3. 生命：初始生命值范围 {6}～{7}（默认 {8}），生命值归零即出局。
+    4. 流程：每轮开始每人发 {9} 张牌；每回合同时选择抽牌或停牌（发牌前可更改），全部决定后同时发牌。停牌的玩家本轮跳过；满足「无爆牌风险」的自动抽牌玩家会自动抽牌。
+    5. 结算：一轮结束时爆牌扣 1 点生命；未爆牌且至少 2 人未爆牌时，点数最低的玩家扣 1 点生命。剩余存活玩家不少于 2 人时进入下一轮，否则游戏结束。
+    6. 回合超时：{10} 秒内没有选择会被自动停牌。
+    7. 奖励：参与本局获得 {11} VimCoin，最终获胜者额外获得 {12} VimCoin（人机不发放奖励）。
+  operations_md: "### 可用操作"
+  operations_plain: "可用操作："
+
+ops:
+  create: 创建房间
+  join: 加入房间
+  start: 开始游戏
+  quit: 退出房间
+  restart: 再来一局
+  draw: 抽牌
+  stand: 停牌
+  deck: 查看牌堆
+  auto_on: 开启自动抽牌
+  auto_off: 关闭自动抽牌
+  auto: 查看自动抽牌设置
+  bot_add: 添加人机
+  bot_remove: 删除人机
+  set_players: 修改人数限制
+  set_cap: 修改点数上限
+  set_hp: 修改初始生命值
+  status: 查看当前房间
+  help: 查看玩法说明
+
+button:
+  create: 创建房间
+  join: 加入房间
+  start: 开始游戏
+  quit: 退出房间
+  restart: 再来一局
+  bot_add: 添加人机
+  bot_remove: 删除人机
+  draw: 抽牌
+  stand: 停牌
+  deck: 查看牌堆
+  auto: 自动抽牌
+  status: 查看房间
+
+room:
+  title_md: "### 21点房间"
+  title_plain: "【21点房间】"
+  owner: "房主：{}"
+  count: "当前人数：{}/{}"
+  player: "{}. {}{}"
+  owner_mark: "（房主）"
+  self_mark: "（你）"
+  bot_name: "人机{}"
+  settings_title_md: "#### 房间设置"
+  settings_title_plain: "房间设置："
+  setting_players: "人数限制：{}"
+  setting_cap: "初始点数上限：{}"
+  setting_hp: "初始生命值：{}"
+  setting_auto: "自动抽牌：{}"
+  auto_on: "已开启"
+  auto_off: "已关闭"
+  setting_hint: "房主设置：{__prefix__}blackjack setting players <{}～{}> | cap <{}～{}> | hp <{}～{}>；{__prefix__}blackjack bot add | remove"
+  waiting_hint: "发送 {__prefix__}blackjack join 加入房间，房主发送 {__prefix__}blackjack start 开始游戏。"
+  ended_hint: "本局已结束，房主发送 {__prefix__}blackjack restart 再来一局，或发送 {__prefix__}blackjack quit 解散房间。"
+  created: "房间已创建。"
+  joined: "{} 加入了房间。"
+  left: "{} 离开了房间。"
+  disbanded: "房间已解散。"
+  auto_disbanded: "房间已闲置，自动解散。"
+  aborted: "游戏出现异常，房间已解散。"
+  updated: "房间设置已更新。"
+  cmd_line: '- <qqbot-cmd-input text="{}" show="{}" reference="false" />'
+  cmd_players: 修改人数限制
+  cmd_cap: 修改点数上限
+  cmd_hp: 修改初始生命值
+  cmd_auto_on: 开启自动抽牌
+  cmd_auto_off: 关闭自动抽牌
+  cmd_bot_add: 添加人机
+  cmd_bot_remove: 删除人机
+
+auto:
+  title_on_md: "**自动抽牌：已开启**"
+  title_off_md: "**自动抽牌：已关闭**"
+  current_on: "当前自动抽牌：已开启（无爆牌风险时会自动抽牌）。"
+  current_off: "当前自动抽牌：已关闭（每回合需要手动选择）。"
+  updated_on: "已开启自动抽牌：无爆牌风险时将自动抽牌。"
+  updated_off: "已关闭自动抽牌：每回合都需要手动选择抽牌或停牌。"
+  usage: "发送 {__prefix__}blackjack auto on / off 可切换。"
+  line: '- <qqbot-cmd-input text="{}" show="{}" reference="false" />'
+
+panel:
+  status_waiting: 等待选择
+  status_stood: 跳过
+  status_busted: 爆牌
+  status_chosen_draw: 已选抽牌
+  status_chosen_stand: 已选停牌
+  status_auto_draw: 自动抽牌
+  status_drew: 已抽牌
+  title_md: "> 第 {} 轮·第 {} 回合"
+  title_plain: "第 {} 轮·第 {} 回合"
+  draw_title_md: "# 抽牌结果"
+  draw_title_plain: "抽牌结果"
+  draw_busted: "💥 爆牌：{}"
+  hand_line_md: "**{}**（❤️{}·{}）｜总点数 {} / 上限 {}｜爆牌率 {}｜手牌 {}"
+  hand_line_plain: "{}（❤️{}·{}）｜总点数 {} / 上限 {}｜爆牌率 {}｜手牌 {}"
+  hint_md: "点击下方按钮，或发送 `{__prefix__}blackjack draw` 抽牌 / `{__prefix__}blackjack stand` 停牌 / `{__prefix__}blackjack deck` 查看牌堆。"
+  hint_plain: "发送 {__prefix__}blackjack draw 抽牌，{__prefix__}blackjack stand 停牌，{__prefix__}blackjack deck 查看牌堆。"
+  timeout: "等待超时，未选择的玩家已自动停牌。"
+
+render:
+  title: "第 {} 轮 · 第 {} 回合"
+  draw_title: "抽牌结果 · 第 {} 轮 · 第 {} 回合"
+  total: "总点数 {} / 上限 {}"
+  bust_rate: "爆牌率 {}"
+
+ack:
+  chosen_draw: 抽牌
+  chosen_stand: 停牌
+  message_md: |
+    {at} 已选择：**{choice}**
+    > 在发牌之前还可以再次更改。
+    **已决定：{decided}/{total}**
+  message_plain: |
+    {who} 已选择：{choice}
+    在发牌之前还可以再次更改。
+    已决定：{decided}/{total}
+
+deck:
+  title_md: "### 牌堆"
+  title_plain: "【牌堆】"
+  remaining: "剩余 {} 张"
+  empty: "牌堆已空。"
+  item: "{}×{}"
+  suit_line: "{}：{}"
+
+settle:
+  title_md: "### 第 {} 轮结算"
+  title_plain: "【第 {} 轮结算】"
+  result_bust: 爆牌
+  result_safe: 未爆牌
+  reason_bust: 爆牌
+  reason_lowest: 点数垫底
+  reason_safe: 安全
+  line_md: "- **{}**：{} / {}（{}），扣血 {}（{}），生命 {} → {}{}"
+  line_plain: "- {}：{} / {}（{}），扣血 {}（{}），生命 {} → {}{}"
+  eliminated_mark: "（出局）"
+  next_round: "下一轮开始！"
+  game_over: "存活玩家不足 2 人，游戏结束。"
+
+final:
+  title_md: "### 21点 · 最终结算"
+  title_plain: "【21点 · 最终结算】"
+  rounds: "共进行 {} 轮"
+  winner: "🏆 获胜者：{}"
+  no_winner: "本局没有幸存者。"
+  status_alive: 存活
+  status_out: 出局
+  player_line_md: "- **{}**：生命 {}（{}），获得 {} VimCoin"
+  player_line_plain: "- {}：生命 {}（{}），获得 {} VimCoin"
+  bot_line_md: "- **{}**（人机）：生命 {}（{}）"
+  bot_line_plain: "- {}（人机）：生命 {}（{}）"
+  hint_plain: "发送 {__prefix__}blackjack restart 再来一局，或 {__prefix__}blackjack quit 离开房间。"
+
+bot:
+  added: "已添加人机 {}。"
+  removed: "已删除人机 {}。"
+  usage: "用法：{__prefix__}blackjack bot add | remove"
+
+setting:
+  usage: "用法：{__prefix__}blackjack setting players <{}～{}> | cap <{}～{}> | hp <{}～{}>"
+  players_updated: "人数限制已修改为 {}。"
+  cap_updated: "初始点数上限已修改为 {}。"
+  hp_updated: "初始生命值已修改为 {}。"
+
+error:
+  only_group: 该操作只能在群聊中进行。
+  no_room: 当前群聊还没有房间，发送 {__prefix__}blackjack create 创建房间。
+  room_exists: 当前群聊已经有一个等待开始的房间了。
+  room_playing: 游戏正在进行中，请等待本局结束。
+  not_in_room: 你不在当前房间中。
+  already_in_room: 你已经在房间中了。
+  room_full: "房间人数已满（{}/{}）。"
+  not_owner: 只有房主可以进行这个操作。
+  player_count_range: "房间人数限制必须在 {}～{} 人之间。"
+  player_count_below: "房间人数限制不能小于当前房间人数（{} 人）。"
+  cap_range: "点数上限必须在 {}～{} 之间（不能高于预期最高值 {}）。"
+  hp_range: "初始生命值必须在 {}～{} 之间。"
+  not_enough_players: "至少需要 {} 名玩家才能开始游戏。"
+  playing_cannot_quit: 游戏进行中不能退出房间。
+  not_playing: 游戏没有在进行中。
+  use_restart: 本局已结束，发送 {__prefix__}blackjack restart 再来一局。
+  not_ended: 本局还没有结束。
+  no_bots: 房间里没有可删除的人机。
+  invalid_value: 请输入有效的数字。
+  unknown_action: 未知操作，发送 {__prefix__}blackjack 查看帮助。
+  closed_for_turn: 本回合已经发牌，请等待下一回合。
+  inactive_player: 本回合你无法操作（已停牌或已爆牌）。
+  auto_decided: 本回合你已自动抽牌，无需手动操作。
+  auto_usage: "用法：{__prefix__}blackjack auto <on|off>"
+  game_not_started: 房间还没有开始游戏。
+
+value:
+  percent: "{}%"

@@ -1,0 +1,3 @@
+plugin: blackjack
+commands:
+  blackjack: help;13;game

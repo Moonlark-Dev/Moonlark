@@ -39,6 +39,7 @@ VimCoin（vi）是 Moonlark 唯一的通用货币，由多个插件共同产出�
 | 海龟汤 | 解出者 +20vi（开局 10vi、每条提示 2vi） | `nonebot_plugin_turtle_soup/config.py` |
 | 文字推理 / 猜有无 | 答对 +3vi | `nonebot_plugin_missing_abbreviations`、`nonebot_plugin_has_or_not` |
 | 烫手山芋 | 按风险档位每个操作 0~30vi | `nonebot_plugin_sweet_potato/logic.py` |
+| 21点 | 参与 +2vi，获胜者额外 +6vi（单局最多 8vi） | `nonebot_plugin_blackjack/config.py` |
 | 交易所 | 玩家之间买卖股票，价格涨跌由市场决定（长期不是净产出） | `nonebot_plugin_trade` |
 
 ## 主要消耗
