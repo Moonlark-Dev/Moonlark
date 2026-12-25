@@ -2,13 +2,12 @@
 
 覆盖点：
 
-- 群成员列表接口的解析、游标翻页与上限保护；
-- 接口错误码（11253 无权限、429 频率限制）到异常类型的映射；
+- 群基本信息接口的字段映射与错误码（11253 无权限、429 频率限制）到异常类型的映射；
+- 群成员列表按 lastseen 近 14 天活跃记录生成、主账号到 openid 的还原与昵称解析；
 - 群成员缓存的写入 / 淘汰；
 - 用群成员昵称补全 GuestUser（未注册用户）与昵称为空的已注册用户；
 - 「昵称 -> 成员 openid」映射优先使用 Moonlark 昵称，供 Chat 解析 @ 使用；
-- 群名称优先读取缓存，未过期时不调用接口；
-- 群成员列表接口不可用时降级到 Message Summary 的活跃成员。
+- 群名称优先读取缓存，未过期时不调用接口。
 """
 
 import json
@@ -25,7 +24,6 @@ def fast_throttle(monkeypatch):
     from nonebot_plugin_qq_group import client
 
     monkeypatch.setattr(client._info_throttle, "_min_interval", 0.0)
-    monkeypatch.setattr(client._members_throttle, "_min_interval", 0.0)
 
 
 @pytest.fixture
@@ -33,7 +31,10 @@ async def db(monkeypatch):
     """把缓存模块的数据库会话替换为临时内存数据库"""
     from nonebot_plugin_qq_group import cache, fallback
     from nonebot_plugin_qq_group.models import QQGroupInfo
+    from nonebot_plugin_last_seen.models import LastSeenRecord  # noqa: F401  确保建表
     from nonebot_plugin_message_summary.models import GroupMessage  # noqa: F401  确保建表
+    from nonebot_plugin_larkuser.models import GuestUser, UserData  # noqa: F401  确保建表
+    from nonebot_plugin_larkutils.models import MainAccountMapping  # noqa: F401  确保建表
 
     engine = create_async_engine("sqlite+aiosqlite://", echo=False)
     async with engine.begin() as conn:
@@ -85,62 +86,7 @@ def _json_response(payload, status_code: int = 200):
     return Response(status_code, content=json.dumps(payload).encode())
 
 
-# ── 接口解析 ──
-
-
-def test_parse_group_member_converts_joined_at_to_utc_naive() -> None:
-    from nonebot_plugin_qq_group.client import parse_group_member
-
-    member = parse_group_member(
-        {
-            "member_openid": "openid-1",
-            "username": "阳光小助手",
-            "member_role": "admin",
-            "bot": False,
-            "joined_at": "2025-08-20T09:15:00+08:00",
-            "union_openid": "union-1",
-        },
-    )
-    assert member.member_openid == "openid-1"
-    assert member.nickname == "阳光小助手"
-    assert member.role == "admin"
-    assert member.is_bot is False
-    assert member.union_openid == "union-1"
-    assert member.joined_at == datetime(2025, 8, 20, 1, 15)
-
-
-def test_parse_group_member_tolerates_unknown_role_and_time() -> None:
-    from nonebot_plugin_qq_group.client import parse_group_member
-
-    member = parse_group_member({"member_openid": "openid-2", "member_role": "stranger", "joined_at": "not-a-time"})
-    assert member.role == "member"
-    assert member.joined_at is None
-    assert member.nickname == ""
-
-
-@pytest.mark.asyncio
-async def test_fetch_group_members_page_parses_response() -> None:
-    from nonebot_plugin_qq_group.client import fetch_group_members_page
-
-    bot = _FakeQQBot(
-        _json_response(
-            {
-                "members": [
-                    {"member_openid": "a1", "username": "AAA", "member_role": "member", "bot": False},
-                    {"member_openid": "", "username": "缺少 openid 的脏数据"},
-                ],
-                "next_cursor": "cursor-2",
-            },
-        ),
-    )
-    members, next_cursor = await fetch_group_members_page(bot, "group-openid", "cursor-1")
-    assert [member.member_openid for member in members] == ["a1"]
-    assert next_cursor == "cursor-2"
-    request = bot.adapter.requests[0]
-    assert request.method == "GET"
-    assert str(request.url).startswith("https://api.sgroup.qq.com/v2/groups/group-openid/members")
-    assert request.url.query.get("cursor") == "cursor-1"
-    assert request.headers["Authorization"] == "QQBot test-token"
+# ── 群基本信息接口 ──
 
 
 @pytest.mark.asyncio
@@ -163,58 +109,6 @@ async def test_fetch_group_info_maps_fields() -> None:
 
 
 @pytest.mark.asyncio
-async def test_fetch_all_group_members_follows_cursor(monkeypatch) -> None:
-    from nonebot_plugin_qq_group import client
-    from nonebot_plugin_qq_group.types import QQGroupMemberInfo
-
-    pages = {
-        "": ([QQGroupMemberInfo(member_openid="a1")], "cursor-1"),
-        "cursor-1": ([QQGroupMemberInfo(member_openid="a2")], ""),
-    }
-
-    async def fake_page(bot, group_openid, cursor=""):
-        return pages[cursor]
-
-    monkeypatch.setattr(client, "fetch_group_members_page", fake_page)
-    members = await client.fetch_all_group_members(_bot(), "group-openid", max_members=100)
-    assert [member.member_openid for member in members] == ["a1", "a2"]
-
-
-@pytest.mark.asyncio
-async def test_fetch_all_group_members_stops_on_looping_cursor(monkeypatch) -> None:
-    """接口一直返回同一个游标时不会无限翻页"""
-    from nonebot_plugin_qq_group import client
-    from nonebot_plugin_qq_group.types import QQGroupMemberInfo
-
-    calls = 0
-
-    async def fake_page(bot, group_openid, cursor=""):
-        nonlocal calls
-        calls += 1
-        return [QQGroupMemberInfo(member_openid=f"member-{calls}")], "same-cursor"
-
-    monkeypatch.setattr(client, "fetch_group_members_page", fake_page)
-    members = await client.fetch_all_group_members(_bot(), "group-openid", max_members=100)
-    assert calls == 2
-    assert len(members) == 2
-
-
-@pytest.mark.asyncio
-async def test_fetch_all_group_members_respects_max_members(monkeypatch) -> None:
-    from nonebot_plugin_qq_group import client
-    from nonebot_plugin_qq_group.types import QQGroupMemberInfo
-
-    counter = iter(range(1000))
-
-    async def fake_page(bot, group_openid, cursor=""):
-        return [QQGroupMemberInfo(member_openid=f"member-{next(counter)}")], f"cursor-{next(counter)}"
-
-    monkeypatch.setattr(client, "fetch_group_members_page", fake_page)
-    members = await client.fetch_all_group_members(_bot(), "group-openid", max_members=3)
-    assert len(members) == 3
-
-
-@pytest.mark.asyncio
 async def test_fetch_group_info_maps_permission_error() -> None:
     from nonebot_plugin_qq_group.client import QQGroupPermissionError, fetch_group_info
 
@@ -225,23 +119,101 @@ async def test_fetch_group_info_maps_permission_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_fetch_group_members_maps_rate_limit() -> None:
+async def test_fetch_group_info_maps_rate_limit() -> None:
     from nonebot.drivers import Response
-    from nonebot_plugin_qq_group.client import QQGroupRateLimitError, fetch_group_members_page
+    from nonebot_plugin_qq_group.client import QQGroupRateLimitError, fetch_group_info
 
     bot = _FakeQQBot(Response(429, content=b""))
     with pytest.raises(QQGroupRateLimitError):
-        await fetch_group_members_page(bot, "group-openid")
+        await fetch_group_info(bot, "group-openid")
 
 
 @pytest.mark.asyncio
-async def test_fetch_group_members_maps_other_errors() -> None:
-    from nonebot_plugin_qq_group.client import QQGroupAPIError, fetch_group_members_page
+async def test_client_no_longer_exposes_member_list_api() -> None:
+    """群成员列表接口已被移除，不再通过 /members 拉取"""
+    from nonebot_plugin_qq_group import client
 
-    bot = _FakeQQBot(_json_response({"code": 10001, "message": "内部错误"}, status_code=500))
-    with pytest.raises(QQGroupAPIError) as exc_info:
-        await fetch_group_members_page(bot, "group-openid")
-    assert exc_info.value.code == 10001
+    assert not hasattr(client, "fetch_group_members_page")
+    assert not hasattr(client, "fetch_all_group_members")
+    assert not hasattr(client, "parse_group_member")
+
+
+# ── lastseen 活跃成员 ──
+
+
+@pytest.mark.asyncio
+async def test_fetch_group_members_from_last_seen(db) -> None:
+    from nonebot_plugin_last_seen.models import LastSeenRecord
+    from nonebot_plugin_larkuser.models import GuestUser, UserData
+    from nonebot_plugin_larkutils.models import MainAccountMapping
+    from nonebot_plugin_message_summary.models import GroupMessage
+    from nonebot_plugin_qq_group.fallback import fetch_group_members_from_last_seen
+
+    now = datetime.now()
+    async with db() as session:
+        # 未绑定用户：lastseen 里就是 openid，近期消息带发送者昵称
+        session.add(
+            LastSeenRecord(user_id="openid-1", session_id="qq_group-openid", last_seen=now - timedelta(minutes=1))
+        )
+        session.add(
+            GroupMessage(
+                message="早",
+                sender_nickname="甲",
+                user_id="openid-1",
+                platform_user_id="openid-1",
+                group_id="qq_group-openid",
+            ),
+        )
+        # 已绑定主账号：近期 Message Summary 的 platform_user_id 能直接还原 openid
+        session.add(LastSeenRecord(user_id="10001", session_id="qq_group-openid", last_seen=now - timedelta(minutes=2)))
+        session.add(
+            GroupMessage(
+                message="你好",
+                sender_nickname="乙",
+                user_id="10001",
+                platform_user_id="openid-2",
+                group_id="qq_group-openid",
+            ),
+        )
+        # 只有主账号映射（无近期消息）：取非纯数字的子账号作为 openid，昵称取主账号 Moonlark 昵称
+        session.add(LastSeenRecord(user_id="10002", session_id="qq_group-openid", last_seen=now - timedelta(minutes=3)))
+        session.add(MainAccountMapping(user_id="openid-3", main_account="10002"))
+        session.add(MainAccountMapping(user_id="10003", main_account="10002"))
+        session.add(UserData(user_id="10002", nickname="丙", register_time=now, config="{}"))
+        # 兼容不带 qq_ 前缀的历史 session_id；昵称取 GuestUser
+        session.add(LastSeenRecord(user_id="10004", session_id="group-openid", last_seen=now - timedelta(days=4)))
+        session.add(GuestUser(user_id="10004", nickname="丁"))
+        # 超过 14 天、其他群与全局记录都不计入
+        session.add(
+            LastSeenRecord(user_id="openid-old", session_id="qq_group-openid", last_seen=now - timedelta(days=15)),
+        )
+        session.add(LastSeenRecord(user_id="openid-other", session_id="qq_other-group", last_seen=now))
+        session.add(LastSeenRecord(user_id="global-user", session_id="global", last_seen=now))
+        await session.commit()
+
+    members = await fetch_group_members_from_last_seen("group-openid")
+    assert [member.member_openid for member in members] == ["openid-1", "openid-2", "openid-3", "10004"]
+    assert {member.member_openid: member.nickname for member in members} == {
+        "openid-1": "甲",
+        "openid-2": "乙",
+        "openid-3": "丙",
+        "10004": "丁",
+    }
+
+
+@pytest.mark.asyncio
+async def test_fetch_group_members_from_last_seen_empty(db) -> None:
+    from nonebot_plugin_qq_group.fallback import fetch_group_members_from_last_seen
+
+    assert await fetch_group_members_from_last_seen("unknown-group") == []
+
+
+@pytest.mark.asyncio
+async def test_fetch_group_members_from_last_seen_without_plugin(monkeypatch) -> None:
+    from nonebot_plugin_qq_group import fallback
+
+    monkeypatch.setattr(fallback, "_load_last_seen_model", lambda: None)
+    assert await fallback.fetch_group_members_from_last_seen("group-openid") == []
 
 
 # ── 昵称补全 ──
@@ -249,9 +221,9 @@ async def test_fetch_group_members_maps_other_errors() -> None:
 
 @pytest.mark.asyncio
 async def test_fill_user_nicknames_creates_guest_user(db) -> None:
+    from nonebot_plugin_larkuser.models import GuestUser
     from nonebot_plugin_qq_group.cache import fill_user_nicknames
     from nonebot_plugin_qq_group.types import QQGroupMemberInfo
-    from nonebot_plugin_larkuser.models import GuestUser
 
     updated = await fill_user_nicknames(
         [
@@ -267,9 +239,9 @@ async def test_fill_user_nicknames_creates_guest_user(db) -> None:
 
 @pytest.mark.asyncio
 async def test_fill_user_nicknames_updates_changed_guest_nickname(db) -> None:
+    from nonebot_plugin_larkuser.models import GuestUser
     from nonebot_plugin_qq_group.cache import fill_user_nicknames
     from nonebot_plugin_qq_group.types import QQGroupMemberInfo
-    from nonebot_plugin_larkuser.models import GuestUser
 
     async with db() as session:
         session.add(GuestUser(user_id="guest-1", nickname="旧昵称"))
@@ -282,9 +254,9 @@ async def test_fill_user_nicknames_updates_changed_guest_nickname(db) -> None:
 
 @pytest.mark.asyncio
 async def test_fill_user_nicknames_fills_empty_registered_nickname(db) -> None:
+    from nonebot_plugin_larkuser.models import UserData
     from nonebot_plugin_qq_group.cache import NICK_SOURCE_GROUP_MEMBER, NICK_SOURCE_KEY, fill_user_nicknames
     from nonebot_plugin_qq_group.types import QQGroupMemberInfo
-    from nonebot_plugin_larkuser.models import UserData
 
     async with db() as session:
         session.add(UserData(user_id="user-1", nickname="", register_time=datetime.now(), config="{}"))
@@ -299,9 +271,9 @@ async def test_fill_user_nicknames_fills_empty_registered_nickname(db) -> None:
 
 @pytest.mark.asyncio
 async def test_fill_user_nicknames_keeps_user_set_nickname(db) -> None:
+    from nonebot_plugin_larkuser.models import GuestUser, UserData
     from nonebot_plugin_qq_group.cache import fill_user_nicknames
     from nonebot_plugin_qq_group.types import QQGroupMemberInfo
-    from nonebot_plugin_larkuser.models import GuestUser, UserData
 
     async with db() as session:
         session.add(UserData(user_id="user-1", nickname="我自己设置的昵称", register_time=datetime.now(), config="{}"))
@@ -321,73 +293,83 @@ async def test_refresh_group_members_stores_and_prunes(db, monkeypatch) -> None:
     from nonebot_plugin_qq_group import cache
     from nonebot_plugin_qq_group.types import QQGroupMemberInfo
 
-    async def first_sync(bot, group_openid, *, max_members):
+    async def first_sync(group_openid: str):
         return [
-            QQGroupMemberInfo(member_openid="a1", nickname="AAA", role="owner"),
-            QQGroupMemberInfo(member_openid="a2", nickname="BBB"),
+            QQGroupMemberInfo(member_openid="openid-1", nickname="AAA", role="owner"),
+            QQGroupMemberInfo(member_openid="openid-2", nickname="BBB"),
         ]
 
-    monkeypatch.setattr(cache, "fetch_all_group_members", first_sync)
+    monkeypatch.setattr(cache, "fetch_group_members_from_last_seen", first_sync)
     await cache.refresh_group_members(_bot(), "group-openid")
     members = await cache.get_cached_group_members("group-openid")
-    assert {member.member_openid for member in members} == {"a1", "a2"}
-    assert (await cache.get_group_member("group-openid", "a1")).role == "owner"
+    assert {member.member_openid for member in members} == {"openid-1", "openid-2"}
+    assert (await cache.get_group_member("group-openid", "openid-1")).role == "owner"
 
-    async def second_sync(bot, group_openid, *, max_members):
-        return [QQGroupMemberInfo(member_openid="a2", nickname="BBB-新")]
+    async def second_sync(group_openid: str):
+        return [QQGroupMemberInfo(member_openid="openid-2", nickname="BBB-新")]
 
-    monkeypatch.setattr(cache, "fetch_all_group_members", second_sync)
+    monkeypatch.setattr(cache, "fetch_group_members_from_last_seen", second_sync)
     await cache.refresh_group_members(_bot(), "group-openid")
     members = await cache.get_cached_group_members("group-openid")
-    assert [member.member_openid for member in members] == ["a2"]
+    assert [member.member_openid for member in members] == ["openid-2"]
     assert members[0].nickname == "BBB-新"
 
 
 @pytest.mark.asyncio
-async def test_refresh_group_members_keeps_cache_on_api_error(db, monkeypatch) -> None:
+async def test_refresh_group_members_derives_from_last_seen(db) -> None:
+    """refresh_group_members 直接以 lastseen 活跃成员重建缓存，不再调用 /members 接口"""
+    from nonebot_plugin_last_seen.models import LastSeenRecord
+    from nonebot_plugin_larkutils.models import MainAccountMapping
     from nonebot_plugin_qq_group import cache
-    from nonebot_plugin_qq_group.client import QQGroupPermissionError
-    from nonebot_plugin_qq_group.types import QQGroupMemberInfo
 
-    async def ok(bot, group_openid, *, max_members):
-        return [QQGroupMemberInfo(member_openid="a1", nickname="AAA")]
+    now = datetime.now()
+    async with db() as session:
+        session.add(LastSeenRecord(user_id="openid-1", session_id="qq_group-openid", last_seen=now))
+        session.add(LastSeenRecord(user_id="10001", session_id="qq_group-openid", last_seen=now - timedelta(days=2)))
+        session.add(
+            LastSeenRecord(user_id="openid-old", session_id="qq_group-openid", last_seen=now - timedelta(days=20))
+        )
+        session.add(MainAccountMapping(user_id="openid-2", main_account="10001"))
+        await session.commit()
 
-    monkeypatch.setattr(cache, "fetch_all_group_members", ok)
-    await cache.refresh_group_members(_bot(), "group-openid")
-
-    async def denied(bot, group_openid, *, max_members):
-        raise QQGroupPermissionError("无权限", code=11253)
-
-    monkeypatch.setattr(cache, "fetch_all_group_members", denied)
     members = await cache.refresh_group_members(_bot(), "group-openid")
-    assert [member.member_openid for member in members] == ["a1"]
+    assert [member.member_openid for member in members] == ["openid-1", "openid-2"]
+    cached = await cache.get_cached_group_members("group-openid")
+    assert [member.member_openid for member in cached] == ["openid-1", "openid-2"]
+    assert (await cache.get_group_record("group-openid")).members_synced_at is not None
+
+    # 活跃窗口过期后再次刷新会淘汰旧成员
+    async with db() as session:
+        record = await session.get(LastSeenRecord, {"user_id": "openid-1", "session_id": "qq_group-openid"})
+        record.last_seen = now - timedelta(days=15)
+        await session.commit()
+    members = await cache.refresh_group_members(_bot(), "group-openid")
+    assert [member.member_openid for member in members] == ["openid-2"]
 
 
 @pytest.mark.asyncio
-async def test_get_group_member_nickname_map_prefers_moonlark_nickname(db, monkeypatch) -> None:
-    from nonebot_plugin_qq_group import cache
-    from nonebot_plugin_qq_group.types import QQGroupMemberInfo
+async def test_get_group_member_nickname_map_prefers_moonlark_nickname(db) -> None:
+    from nonebot_plugin_last_seen.models import LastSeenRecord
     from nonebot_plugin_larkuser.models import GuestUser, UserData
+    from nonebot_plugin_larkutils.models import MainAccountMapping
+    from nonebot_plugin_qq_group import cache
 
+    now = datetime.now()
     async with db() as session:
-        session.add(UserData(user_id="a1", nickname="自设昵称", register_time=datetime.now(), config="{}"))
+        session.add(UserData(user_id="a1", nickname="自设昵称", register_time=now, config="{}"))
+        session.add(LastSeenRecord(user_id="a1", session_id="qq_group-openid", last_seen=now))
+        session.add(LastSeenRecord(user_id="a2", session_id="qq_group-openid", last_seen=now - timedelta(minutes=1)))
+        session.add(GuestUser(user_id="a2", nickname="只有 QQ 昵称"))
+        session.add(LastSeenRecord(user_id="a3", session_id="qq_group-openid", last_seen=now - timedelta(minutes=2)))
+        session.add(MainAccountMapping(user_id="openid-3", main_account="a3"))
         await session.commit()
 
-    async def sync(bot, group_openid, *, max_members):
-        return [
-            QQGroupMemberInfo(member_openid="a1", nickname="QQ 上的昵称"),
-            QQGroupMemberInfo(member_openid="a2", nickname="只有 QQ 昵称"),
-            QQGroupMemberInfo(member_openid="a3", nickname=""),
-        ]
-
-    monkeypatch.setattr(cache, "fetch_all_group_members", sync)
     await cache.refresh_group_members(_bot(), "group-openid")
 
-    # 已注册用户保留自己的昵称；未注册用户使用群成员列表里的昵称
+    # 已注册用户保留自己的昵称；未注册用户使用群昵称
     async with db() as session:
         assert (await session.get(UserData, "a1")).nickname == "自设昵称"
         assert (await session.get(GuestUser, "a2")).nickname == "只有 QQ 昵称"
-        assert await session.get(GuestUser, "a3") is None
 
     assert await cache.get_group_member_nickname_map("group-openid") == {
         "自设昵称": "a1",
@@ -400,6 +382,9 @@ async def test_get_group_member_nickname_map_is_empty_without_cache(db) -> None:
     from nonebot_plugin_qq_group import cache
 
     assert await cache.get_group_member_nickname_map("unknown-group") == {}
+
+
+# ── 群名称缓存 ──
 
 
 @pytest.mark.asyncio
@@ -424,8 +409,8 @@ async def test_get_group_name_uses_cache(db, monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_get_group_name_refreshes_when_cache_expired(db, monkeypatch) -> None:
     from nonebot_plugin_qq_group import cache
-    from nonebot_plugin_qq_group.types import QQGroupInfo
     from nonebot_plugin_qq_group.models import QQGroupInfo as QQGroupInfoModel
+    from nonebot_plugin_qq_group.types import QQGroupInfo
 
     async with db() as session:
         session.add(
@@ -477,7 +462,7 @@ async def test_sync_all_groups_skips_fresh_cache(db, monkeypatch) -> None:
     await cache.sync_all_groups()
 
 
-# ── 群成员列表接口不可用时的 Message Summary 降级 ──
+# ── Message Summary 记录 platform_user_id（为 lastseen 还原 openid 提供补充） ──
 
 
 @pytest.mark.asyncio
@@ -518,112 +503,3 @@ async def test_recorder_stores_platform_user_id(db, monkeypatch) -> None:
     assert record.platform_user_id == "openid-1"
     assert record.user_id == "openid-1"
     assert record.group_id == "qq_group-openid"
-
-
-@pytest.mark.asyncio
-async def test_fetch_group_members_from_message_summary(db) -> None:
-    from nonebot_plugin_qq_group.fallback import fetch_group_members_from_message_summary
-    from nonebot_plugin_message_summary.models import GroupMessage
-
-    async with db() as session:
-        # 平台前缀（qq_）与不带前缀的 group_id 都应命中；统计最后一条消息的昵称；
-        # member_openid 取 platform_user_id（适配器原生 ID）而不是主账号 user_id
-        session.add(
-            GroupMessage(
-                message="早", sender_nickname="甲", user_id="main-1", platform_user_id="a1", group_id="qq_group-openid"
-            ),
-        )
-        session.add(
-            GroupMessage(
-                message="你好", sender_nickname="乙", user_id="main-2", platform_user_id="a2", group_id="group-openid"
-            ),
-        )
-        session.add(
-            GroupMessage(
-                message="我又来了",
-                sender_nickname="甲甲",
-                user_id="main-1",
-                platform_user_id="a1",
-                group_id="qq_group-openid",
-            ),
-        )
-        # 其他群与过期消息不计入
-        session.add(
-            GroupMessage(
-                message="别群", sender_nickname="丙", user_id="main-3", platform_user_id="a3", group_id="qq_other-group"
-            ),
-        )
-        session.add(
-            GroupMessage(
-                message="很久以前",
-                sender_nickname="丁",
-                user_id="main-4",
-                platform_user_id="a4",
-                group_id="qq_group-openid",
-                timestamp=datetime.now() - timedelta(days=5),
-            ),
-        )
-        # 没有 platform_user_id 的历史记录退回主账号 ID，只作为活跃用户兜底
-        session.add(
-            GroupMessage(message="旧数据", sender_nickname="戊", user_id="legacy-5", group_id="qq_group-openid"),
-        )
-        await session.commit()
-
-    members = await fetch_group_members_from_message_summary("group-openid")
-    assert [member.member_openid for member in members] == ["legacy-5", "a1", "a2"]
-    assert {member.member_openid: member.nickname for member in members} == {
-        "legacy-5": "戊",
-        "a1": "甲甲",
-        "a2": "乙",
-    }
-
-
-@pytest.mark.asyncio
-async def test_refresh_group_members_falls_back_to_message_summary(db, monkeypatch) -> None:
-    """腾讯接口抛 ActionFailed 时改用 Message Summary 的活跃成员，且不写回权威缓存"""
-    from nonebot.exception import ActionFailed
-    from nonebot_plugin_qq_group import cache
-    from nonebot_plugin_message_summary.models import GroupMessage
-
-    async with db() as session:
-        for index, member_openid in enumerate(("a1", "a2", "a3"), start=1):
-            session.add(
-                GroupMessage(
-                    message=f"消息 {index}",
-                    sender_nickname=f"成员 {index}",
-                    user_id=f"main-{index}",
-                    platform_user_id=member_openid,
-                    group_id="qq_group-openid",
-                ),
-            )
-        await session.commit()
-
-    async def failed(bot, group_openid, *, max_members):
-        raise ActionFailed("qq", "获取群成员列表失败")
-
-    monkeypatch.setattr(cache, "fetch_all_group_members", failed)
-    members = await cache.refresh_group_members(_bot(), "group-openid")
-    assert [member.member_openid for member in members] == ["a3", "a2", "a1"]
-    # 降级数据只临时返回，不污染权威的 QQGroupMember 缓存
-    assert await cache.get_cached_group_members("group-openid") == []
-
-
-@pytest.mark.asyncio
-async def test_refresh_group_members_uses_cache_when_no_message_summary(db, monkeypatch) -> None:
-    """接口失败且没有任何 Message Summary 记录时，仍退回原有缓存"""
-    from nonebot_plugin_qq_group import cache
-    from nonebot_plugin_qq_group.client import QQGroupPermissionError
-    from nonebot_plugin_qq_group.types import QQGroupMemberInfo
-
-    async def ok(bot, group_openid, *, max_members):
-        return [QQGroupMemberInfo(member_openid="a1", nickname="AAA")]
-
-    monkeypatch.setattr(cache, "fetch_all_group_members", ok)
-    await cache.refresh_group_members(_bot(), "group-openid")
-
-    async def denied(bot, group_openid, *, max_members):
-        raise QQGroupPermissionError("无权限", code=11253)
-
-    monkeypatch.setattr(cache, "fetch_all_group_members", denied)
-    members = await cache.refresh_group_members(_bot(), "group-openid")
-    assert [member.member_openid for member in members] == ["a1"]

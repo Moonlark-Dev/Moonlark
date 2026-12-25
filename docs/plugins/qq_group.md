@@ -4,19 +4,20 @@
 `everyday_wife`、`chat`、`message_summary` 等插件引用。
 
 QQ 开放平台的[获取群基本信息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html)
-与[获取群成员列表](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_members.get.html)
-接口都只对白名单机器人开放，群成员列表还有分页（每页 30 条）与频率限制（60 QPM）。
-因此插件把接口结果缓存在数据库中，收到 QQ 群消息时登记该群并在后台同步一次，
-之后由周期任务按缓存有效期刷新，其余功能只读缓存。
+接口只对白名单机器人开放，因此插件把群信息缓存在数据库中，收到 QQ 群消息时登记该群
+并在后台同步一次，之后由周期任务按缓存有效期刷新。
 
-缓存同时会用群成员列表里的昵称补全没有昵称的用户：已注册用户（`UserData`）昵称为空时
-填入并标记来源为 `group_member`，未注册用户直接写入 `GuestUser`（来自
-`nonebot_plugin_larkuser`，本插件 `require` 了它）。
+群成员列表不再调用[获取群成员列表](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_members.get.html)
+接口，而是直接按 `nonebot_plugin_last_seen` 的记录判定：**近 14 天在本群说过话的
+群员视为本群群员**。插件周期性把该活跃成员列表写入缓存表：
 
-腾讯接口不可用（适配器抛出 `ActionFailed`，或返回 11253 / 429 等错误）时，读取群成员
-列表会临时降级到 `nonebot_plugin_message_summary` 保存的群消息：统计最近约两天在群里
-发过言的用户作为活跃成员列表返回，不写回权威缓存。这样即使群成员列表接口暂时不可用，
-`everyday_wife` 等依赖群成员列表的功能仍能继续工作。
+- `last_seen` 以 `get_user_id()` 归一化后的主账号 ID 为键，而 QQ 官方适配器需要
+  `member_openid`：近期群消息（`message_summary` 的 `GroupMessage.platform_user_id`）
+  优先用于还原原生 ID，更早的成员通过 `MainAccountMapping` 反查子账号（优先非纯数字
+  的 openid 候选），没有映射时保留原 ID；
+- 昵称优先取 Moonlark 中的昵称，缺失时回退到近期群消息的发送者昵称，再用
+  `fill_user_nicknames` 补全没有昵称的已注册用户 / 未注册游客（`GuestUser`）；
+- `last_seen` 插件未加载或查询失败时成员列表为空，不影响群基本信息的使用。
 
 相关配置见 `.env.template` 中的 `QQ_GROUP_*` 配置项。
 
@@ -40,7 +41,8 @@ async def get_group_name(bot: QQBot, group_openid: str) -> Optional[str]:
 async def get_group_member(group_openid: str, member_openid: str) -> Optional[QQGroupMemberInfo]:
 ```
 
-按成员 openid 读取缓存的群成员信息（昵称、群角色、入群时间等），未缓存时返回 `None`。
+按成员 openid 读取缓存的群成员信息（昵称等，角色与入群时间在不再调用成员列表接口后
+统一为默认值），未缓存时返回 `None`。
 
 ```python
 async def get_cached_group_members(group_openid: str) -> list[QQGroupMemberInfo]:
@@ -52,37 +54,35 @@ async def get_cached_group_members(group_openid: str) -> list[QQGroupMemberInfo]
 async def get_group_member_nickname_map(group_openid: str) -> dict[str, str]:
 ```
 
-构造「昵称 -> 成员 openid」映射，昵称优先取 Moonlark 中的昵称，没有时退回到 QQ 昵称。
-Chat 会话解析 @ 时使用该映射。
+构造「昵称 -> 成员 openid」映射，昵称优先取 Moonlark 中的昵称，没有时回退到缓存里
+的群昵称。Chat 会话解析 @ 时使用该映射。
 
 ```python
 async def get_group_member_ids(bot: QQBot, group_openid: str) -> list[str]:
 ```
 
-获取群成员 openid 列表，缓存尚未建立时同步一次。`everyday_wife` 插件用它抽取群成员。
+获取群成员 openid 列表，缓存尚未建立或为空时按 lastseen 刷新一次。
+`everyday_wife` 插件用它抽取群成员。
 
 ```python
 async def ensure_group_members(bot: QQBot, group_openid: str) -> list[QQGroupMemberInfo]:
 ```
 
-确保群成员缓存可用，从未同步过或缓存为空时同步一次。
+确保群成员缓存可用，从未同步过或缓存为空时从 lastseen 刷新一次。
 
 ```python
 async def refresh_group_members(bot: QQBot, group_openid: str) -> list[QQGroupMemberInfo]:
 ```
 
-忽略缓存有效期，全量重新拉取群成员列表并刷新缓存（含分页、频率限制与昵称补全）。
-腾讯接口不可用时返回从 Message Summary 临时还原的活跃成员列表；没有可用消息记录时
-退回已有缓存。
+忽略缓存有效期，按 lastseen 中近 14 天的活跃记录重建群成员缓存并补全昵称。
+`bot` 参数只为兼容现有调用方保留，本函数不再调用 QQ 接口。
 
 ```python
-async def fetch_group_members_from_message_summary(group_openid: str) -> list[QQGroupMemberInfo]:
+async def fetch_group_members_from_last_seen(group_openid: str) -> list[QQGroupMemberInfo]:
 ```
 
-从 Message Summary 保存的群消息里临时还原活跃成员列表（按最近发言时间倒序），
-供群成员列表接口不可用时降级使用；插件未加载、没有记录或查询失败时返回空列表。
-成员 ID 优先取消息记录的 `platform_user_id`（即 `event.get_user_id()`，QQ 官方群里
-就是 `member_openid`），历史数据没有这一列时退回 Moonlark 主账号 ID。
+直接从 lastseen 记录查询近 14 天在本群发过言的成员（按最近活跃时间倒序，返回前会
+还原 `member_openid` 与昵称）；插件未加载、没有记录或查询失败时返回空列表。
 
 ```python
 async def refresh_group_info(bot: QQBot, group_openid: str) -> Optional[QQGroupInfo]:
@@ -100,18 +100,18 @@ async def remember_group(group_openid: str, bot_id: str = "") -> None:
 async def sync_all_groups() -> None:
 ```
 
-周期任务调用的同步入口，按缓存有效期刷新所有已登记群的群信息与群成员列表。
+周期任务调用的同步入口，按缓存有效期刷新所有已登记群的群信息与群成员缓存。
 
 ## 底层接口
 
-`nonebot_plugin_qq_group.client` 直接按 QQ 开放平台文档实现了适配器未提供的两个接口，
-导出 `QQGroupAPIError` / `QQGroupPermissionError`（11253 无权限）/ `QQGroupRateLimitError`
-（HTTP 429）以及 `fetch_group_info`、`fetch_group_members_page`、`fetch_all_group_members`。
+`nonebot_plugin_qq_group.client` 直接按 QQ 开放平台文档实现了适配器未提供的群基本
+信息接口，导出 `QQGroupAPIError` / `QQGroupPermissionError`（11253 无权限）/
+`QQGroupRateLimitError`（HTTP 429）以及 `fetch_group_info`。群成员列表接口不再使用。
 
 ## 数据表
 
 - `nonebot_plugin_qq_group_info`：群基本信息与同步状态；
-- `nonebot_plugin_qq_group_member`：群成员列表缓存。
+- `nonebot_plugin_qq_group_member`：群成员列表缓存（由 lastseen 近 14 天活跃成员生成）。
 
 > 这两张表原先由 `nonebot_plugin_larkuser` 维护（表名 `nonebot_plugin_larkuser_qq_group_*`），
 > 插件拆分时通过迁移改名，数据保留。
