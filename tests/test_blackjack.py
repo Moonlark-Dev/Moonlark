@@ -408,7 +408,9 @@ async def test_real_lang_helper_resolves_blackjack_texts() -> None:
 async def test_room_card_markdown_has_commands_and_buttons() -> None:
     from nonebot_plugin_blackjack.game import BlackjackRoom
     from nonebot_plugin_blackjack.messages import build_room_markdown, build_room_plain
+    from nonebot_plugin_larklang.__main__ import load_languages
 
+    await load_languages()
     user_id = "mlsid::--lang=zh_hans"
     room = BlackjackRoom("group-card", "u1", bot=object(), event=object())
     room.add_player("u1", "nat-u1", "玩家一", auto_draw=True)
