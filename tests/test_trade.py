@@ -1821,3 +1821,255 @@ def test_chart_reference_outside_visible_range_skips_label(monkeypatch: pytest.M
     )
     assert inside.startswith(b"\x89PNG\r\n\x1a\n")
     assert len(labels) == 1
+
+
+def test_build_trade_web_url() -> None:
+    from nonebot_plugin_trade.__main__ import build_trade_web_url
+
+    assert (
+        build_trade_web_url("https://moonlark.itcdt.top/#/trade", "abc+1/2=3")
+        == "https://moonlark.itcdt.top/#/trade?code=abc%2B1%2F2%3D3"
+    )
+    assert (
+        build_trade_web_url("https://moonlark.itcdt.top/#/trade?foo=bar", "xyz")
+        == "https://moonlark.itcdt.top/#/trade?foo=bar&code=xyz"
+    )
+    assert build_trade_web_url("https://moonlark.itcdt.top/trade", "xyz") == "https://moonlark.itcdt.top/trade?code=xyz"
+
+
+@pytest.mark.asyncio
+async def test_trade_keyboard_appends_open_web_link_when_web_url_provided() -> None:
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    with (
+        patch.object(trade_main.lang, "text", new=AsyncMock(return_value="打开网页")),
+        patch.object(trade_main, "get_command_prefix", return_value="/"),
+    ):
+        rows = await trade_main.build_trade_keyboard(
+            "10001",
+            web_url="https://moonlark.itcdt.top/#/trade?code=abc",
+        )
+
+    assert len(rows) == 4
+    assert len(rows[3]) == 1
+    assert rows[3][0].flag == "link"
+    assert rows[3][0].label == "打开网页"
+    assert rows[3][0].url == "https://moonlark.itcdt.top/#/trade?code=abc"
+
+
+@pytest.mark.asyncio
+async def test_handle_trade_main_only_generates_one_click_code_in_private_chat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    class _DummySessionCtx:
+        async def __aenter__(self) -> "_DummySessionCtx":
+            return self
+
+        async def __aexit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
+            return None
+
+        async def commit(self) -> None:
+            return None
+
+    state = make_state()
+    holding = make_holding()
+    create_code = AsyncMock(return_value="one-time-code")
+    send_panel_mock = AsyncMock()
+
+    monkeypatch.setattr(trade_main, "get_session", lambda: _DummySessionCtx())
+    monkeypatch.setattr(trade_main, "ensure_market", AsyncMock(return_value=state))
+    monkeypatch.setattr(trade_main, "get_holding", AsyncMock(return_value=holding))
+    monkeypatch.setattr(trade_main, "load_recent_candles", AsyncMock(return_value=[]))
+    monkeypatch.setattr(trade_main, "render_chart", AsyncMock(return_value=None))
+    monkeypatch.setattr(trade_main, "create_one_click_code", create_code)
+    monkeypatch.setattr(trade_main, "send_panel", send_panel_mock)
+    monkeypatch.setattr(trade_main.config, "trade_web_url", "https://moonlark.itcdt.top/#/trade")
+
+    await trade_main.handle_trade_main(MagicMock(), MagicMock(), user_id="10001", is_private=True)
+    create_code.assert_awaited_once()
+    assert send_panel_mock.await_args.kwargs["web_url"] == "https://moonlark.itcdt.top/#/trade?code=one-time-code"
+
+    create_code.reset_mock()
+    send_panel_mock.reset_mock()
+
+    await trade_main.handle_trade_main(MagicMock(), MagicMock(), user_id="10001", is_private=False)
+    create_code.assert_not_awaited()
+    assert send_panel_mock.await_args.kwargs["web_url"] is None
+
+
+@pytest.mark.asyncio
+async def test_send_panel_includes_web_link_for_non_qq_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    sent: dict[str, _FakeHistoryMessage] = {}
+
+    class RecordingUniMessage(_FakeHistoryMessage):
+        async def send(self, **_kwargs: object) -> None:
+            sent["message"] = self
+
+    monkeypatch.setattr(trade_main, "md_to_pic", AsyncMock(return_value=b"panel-image"))
+    monkeypatch.setattr(trade_main, "UniMessage", RecordingUniMessage)
+    monkeypatch.setattr(trade_main.trade, "finish", AsyncMock())
+
+    await trade_main.send_panel(
+        MagicMock(),
+        MagicMock(),
+        "panel-user",
+        make_panel_data(),
+        b"chart-image",
+        web_url="https://moonlark.itcdt.top/#/trade?code=abc",
+    )
+
+    assert sent["message"].images == [b"panel-image", b"chart-image"]
+    assert sent["message"].texts == ["\n网页版交易：https://moonlark.itcdt.top/#/trade?code=abc"]
+
+
+class _FakeWebSession(FakeSession):
+    async def __aenter__(self) -> "_FakeWebSession":
+        return self
+
+    async def __aexit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
+        return None
+
+    async def commit(self) -> None:
+        return None
+
+
+class _FakeWebUser(FakeUser):
+    def __init__(
+        self,
+        vimcoin: float = 0.0,
+        *,
+        registered: bool = True,
+        down: bool = False,
+        nickname: str = "Player",
+    ) -> None:
+        super().__init__(vimcoin)
+        self._registered = registered
+        self._down = down
+        self._nickname = nickname
+
+    def is_registered(self) -> bool:
+        return self._registered
+
+    async def is_down(self) -> bool:
+        return self._down
+
+    def get_nickname(self) -> str:
+        return self._nickname
+
+
+@pytest.mark.asyncio
+async def test_web_market_endpoint_hides_float_shares_and_skips_unregistered_holding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nonebot_plugin_trade import web as trade_web
+    from nonebot_plugin_trade.models import Candle
+
+    session = _FakeWebSession()
+    state = make_state(price=10.5, day_open=0.0, prev_close=0.0, day=None)
+    session.add(state)
+    session.add(Candle(day=TRADE_DAY, slot=0, open=10.0, high=10.6, low=9.9, close=10.5, volume=42))
+
+    get_holding_spy = AsyncMock(side_effect=AssertionError("未登录或未注册用户不应创建持仓行"))
+    monkeypatch.setattr(trade_web, "get_session", lambda: session)
+    monkeypatch.setattr(trade_web, "now_local", lambda: datetime(2026, 11, 19, 10, 0))
+    monkeypatch.setattr(trade_web, "ensure_market", AsyncMock(return_value=state))
+    monkeypatch.setattr(trade_web, "get_holding", get_holding_spy)
+
+    anon = await trade_web.get_trade_market(timeframe="5m", limit=None, user_id="-1")
+    assert anon["timeframe"] == "5m"
+    assert anon["account"] is None
+    assert anon["market"]["symbol"] == "MOOK"
+    assert "float_shares" not in anon["market"]
+    assert anon["market"]["day"] is None
+    assert anon["market"]["day_open"] == pytest.approx(10.5)
+    assert anon["market"]["prev_close"] == pytest.approx(10.5)
+    assert len(anon["candles"]) == 1
+    assert anon["candles"][0]["label"] == "11-19 08:00"
+    assert anon["candles"][0]["slot"] == 0
+    get_holding_spy.assert_not_awaited()
+
+    guest = _FakeWebUser(100.0, registered=False)
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=guest))
+    guest_res = await trade_web.get_trade_market(timeframe="1d", limit=10, user_id="guest-1")
+    assert guest_res["account"] is None
+    assert guest_res["candles"][0]["slot"] is None
+    assert guest_res["candles"][0]["label"] == "2026-11-19"
+    get_holding_spy.assert_not_awaited()
+
+    registered = _FakeWebUser(1250.0, registered=True, nickname="小满")
+    holding = make_holding(user_id="10001", shares=200, frozen_shares=100, cost_basis=2000.0, daily_bought=100)
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=registered))
+    monkeypatch.setattr(trade_web, "get_holding", AsyncMock(return_value=holding))
+
+    auth_res = await trade_web.get_trade_market(timeframe="5m", limit=None, user_id="10001")
+    assert auth_res["account"] is not None
+    assert auth_res["account"]["nickname"] == "小满"
+    assert auth_res["account"]["balance"] == pytest.approx(1250.0)
+    assert auth_res["account"]["sellable"] == 100
+    assert auth_res["account"]["frozen"] == 100
+    assert auth_res["account"]["average_cost"] == pytest.approx(10.0)
+    assert auth_res["account"]["profit"] == pytest.approx(100.0)
+    assert auth_res["account"]["profit_rate"] == pytest.approx(5.0)
+    assert auth_res["account"]["daily_buy_remaining"] == 900
+    assert auth_res["account"]["daily_sell_remaining"] == 1000
+
+
+@pytest.mark.asyncio
+async def test_web_buy_and_sell_endpoints_execute_and_handle_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    from nonebot_plugin_trade import web as trade_web
+
+    session = _FakeWebSession()
+    state = make_state(price=10.0, float_shares=100000)
+    holding = make_holding(user_id="10001", shares=0, frozen_shares=0, cost_basis=0.0)
+    session.add(state)
+    session.add(holding)
+
+    monkeypatch.setattr(trade_web, "get_session", lambda: session)
+    monkeypatch.setattr(trade_web, "now_local", lambda: datetime(2026, 11, 19, 10, 0))
+    monkeypatch.setattr(trade_web, "ensure_market", AsyncMock(return_value=state))
+
+    active_user = _FakeWebUser(2000.0, registered=True, down=False)
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=active_user))
+
+    buy_res = await trade_web.post_trade_buy(trade_web.TradeOrderRequest(amount="100"), user_id="10001")
+    assert buy_res["success"] is True
+    assert buy_res["side"] == "buy"
+    assert buy_res["shares"] == 100
+    assert buy_res["amount"] == pytest.approx(1010.0)
+    assert "买入成功：100 股" in buy_res["message"]
+
+    with pytest.raises(HTTPException) as sell_err:
+        await trade_web.post_trade_sell(trade_web.TradeOrderRequest(amount="10"), user_id="10001")
+    assert sell_err.value.status_code == 400
+
+    holding.frozen_shares = 0
+    sell_res = await trade_web.post_trade_sell(trade_web.TradeOrderRequest(amount="10"), user_id="10001")
+    assert sell_res["success"] is True
+    assert sell_res["side"] == "sell"
+    assert sell_res["shares"] == 10
+    assert "卖出成功：10 股" in sell_res["message"]
+
+    with pytest.raises(HTTPException) as blank_err:
+        await trade_web.post_trade_buy(trade_web.TradeOrderRequest(amount="   "), user_id="10001")
+    assert blank_err.value.status_code == 400
+
+    downed_user = _FakeWebUser(2000.0, registered=True, down=True)
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=downed_user))
+    with pytest.raises(HTTPException) as down_err:
+        await trade_web.post_trade_buy(trade_web.TradeOrderRequest(amount="10"), user_id="10001")
+    assert down_err.value.status_code == 403
+
+    unregistered_user = _FakeWebUser(2000.0, registered=False, down=False)
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=unregistered_user))
+    with pytest.raises(HTTPException) as unreg_err:
+        await trade_web.post_trade_sell(trade_web.TradeOrderRequest(amount="10"), user_id="10001")
+    assert unreg_err.value.status_code == 403
+
