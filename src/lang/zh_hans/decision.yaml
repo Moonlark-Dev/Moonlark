@@ -104,3 +104,41 @@ context_window:
     以下为「否」：latest_events 已经完全转向别的话题，history_events 提到的内容在最新一段里不再出现、
     也不再被需要；history_events 的事项已经结束、被明确取代或明确放弃。
     不确定时为「是」（宁可保留也不要误删）。
+
+apply_unlimited_tokens:
+  review:
+    instructions: |
+      判断是否应当批准 Moonlark（一个在 QQ 群聊中活跃的 AI 猫娘聊天机器人）提交的额外 Token 申请。
+      Moonlark 通过消息 Token 池控制发言频率：池上限为 6，下限为 -2；每 8 个有效字消耗 1 Token（标点和语气词不计费）；Token < 0 时无法发送新消息，例外是被 @ 或重要事件触发的那一轮中首条 100 字以内的消息不消耗 Token。
+      state 中提供了：
+      - `current_token`：当前 Token 池余额
+      - `requested_message_count`：申请豁免的消息条数
+      - `reason`：Moonlark 提交的申请理由
+      - `recent_messages`：最近 10 条聊天记录
+      满足以下任一情况时判为「是」：
+      1. 需要发送长回复回答用户的提问（如技术问题解答、详细解释等），当前 Token 不足以支持发送完整回复；
+      2. 需要在 Token 为负数时连续发送多条消息（例如被 @ 提及后首条消息已经放行，但还需要接着说下去）；
+      3. 需要处理紧急或时效性强的消息，等待 Token 自然恢复会错过最佳回复时机；
+      4. 需要完成已开始的连续对话，Token 不足会导致有意义的多轮对话中断。
+      出现以下任一情况时判为「否」：
+      1. 申请理由不充分或过于模糊（如“我就是想多发消息”）；
+      2. 当前群聊活跃度低，没有紧急回复需求；
+      3. 申请的消息数量明显超出实际需要；
+      4. 最近的聊天记录显示 Moonlark 已经发言过多，应当控制频率。
+      请结合 `recent_messages` 判断申请理由是否合理。
+    true_answer: 批准申请
+    false_answer: 拒绝申请
+    reason_instructions: |
+      结合 `requested_message_count`、`reason` 与 `recent_messages`，选择本次申请最贴切的一条理由。
+      若判定应当批准，从 `approve_` 开头的选项中选择；若判定应当拒绝，从 `deny_` 开头的选项中选择。
+    reason_criteria:
+      approve_long_reply: 需要发送长回复回答用户的提问
+      approve_multi_message: 需要在 Token 为负时连续发送多条消息
+      approve_urgent: 需要处理紧急或时效性强的消息
+      approve_continue_conversation: 需要完成已开始的连续对话
+      deny_insufficient_reason: 申请理由不充分或过于模糊
+      deny_low_activity: 当前群聊活跃度低，没有紧急回复需求
+      deny_excessive_count: 申请的消息数量明显超出实际需要
+      deny_too_active: 最近聊天记录显示 Moonlark 已经发言过多，应当控制频率
+    approved_reason: 申请理由符合批准条件
+    denied_reason: 申请理由不符合批准条件

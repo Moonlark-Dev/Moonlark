@@ -144,6 +144,9 @@ class BaseSession(ABC):
         self.pending_interactions: dict[str, PendingInteraction] = {}  # 待处理的交互请求
         self.last_interest: Optional[float] = None  # 缓存的 interest 值
         self.last_interest_update_time: Optional[datetime] = None  # interest 最后更新时间
+        # interest 对困倦度的影响权重（每个会话独立，按使用衰减、空闲恢复）
+        self.interest_tiredness_weight: Optional[float] = None
+        self.interest_tiredness_weight_updated_at: datetime = datetime.now()
         self.processor = MessageProcessor(self)
         self.message_queue = SessionQueue(self.processor.notify_message_queued)
 
@@ -155,6 +158,19 @@ class BaseSession(ABC):
     # interest 衰减配置
     INTEREST_HALF_LIFE = 420  # 半衰期（秒），默认 7 分钟
     INTEREST_CENTER = 0.5  # 回正中心值
+
+    # interest 对困倦度的影响权重配置（见 SleepController.handle_interest_reply）
+    # 私聊是直接对话，兴趣对清醒程度的影响比群聊更明显
+    INTEREST_TIREDNESS_BASE_WEIGHT = {"private": 0.75, "group": 0.35}
+    # 每使用一次权重就乘以该系数：同一会话连续多轮高兴趣对话时效果递减
+    INTEREST_TIREDNESS_WEIGHT_DECAY = 0.65
+    # 空闲时权重向基础值恢复的半衰期（秒）
+    INTEREST_TIREDNESS_RECOVERY_HALF_LIFE = 3600
+    # 好感度加成：1 + 0.8 * (1 - e^(-5 * fav))，与触发概率的好感度系数同形
+    INTEREST_TIREDNESS_FAVOR_GAIN = 0.8
+    INTEREST_TIREDNESS_FAVOR_RATE = 5.0
+    # 「最近发言成员」最多回溯多少条非自身消息（按用户去重）
+    INTEREST_TIREDNESS_RECENT_MESSAGE_LIMIT = 20
 
     def set_target(self, target: Target, bot: Bot) -> None:
         self.target = target
@@ -210,11 +226,12 @@ class BaseSession(ABC):
             favorability_coefficient = 1 + 0.8 * (1 - math.e ** (-5 * avg_fav))
 
         # 计算 interest 系数映射 (0-1) -> (0.25-4)
+        # 私聊的 interest 只用于困倦度浮动，不影响触发概率（私聊消息也总是 important）
         interest_coefficient = 1.0
         # 应用时间衰减获取回正后的 interest 值
         decayed_interest = self._get_decayed_interest()
         interest_value = decayed_interest
-        if decayed_interest is not None:
+        if decayed_interest is not None and self.get_session_type() == "group":
             interest_coefficient = 0.25 + decayed_interest * 3.75
             logger.debug(
                 f"Applied interest coefficient: {interest_coefficient:.2f} "
@@ -270,6 +287,74 @@ class BaseSession(ABC):
         self.last_interest = interest
         if interest is not None:
             self.last_interest_update_time = datetime.now()
+
+    def _favorability_weight_factor(self, avg_favorability: float) -> float:
+        """好感度对 interest→困倦度权重的加成系数（好感度越高系数越大）"""
+        fav = max(0.0, avg_favorability)
+        return 1.0 + self.INTEREST_TIREDNESS_FAVOR_GAIN * (1.0 - math.exp(-self.INTEREST_TIREDNESS_FAVOR_RATE * fav))
+
+    async def get_recent_speaker_average_favorability(self) -> float:
+        """最近发言成员的平均好感度
+
+        按时间倒序取最近若干条非自身消息，按用户 ID 去重：
+        - 私聊只有一位对话者，得到的即对话者的好感度；
+        - 群聊取最近发言的多位成员的平均好感度。
+        """
+        user_ids: list[str] = []
+        for message in reversed(self.cached_messages):
+            if message.get("self") or message.get("is_bot"):
+                continue
+            user_id = str(message.get("user_id") or "")
+            if not user_id or user_id in user_ids:
+                continue
+            user_ids.append(user_id)
+            if len(user_ids) >= self.INTEREST_TIREDNESS_RECENT_MESSAGE_LIMIT:
+                break
+        if not user_ids:
+            return 0.0
+
+        favorabilities: list[float] = []
+        for user_id in user_ids:
+            try:
+                favorabilities.append((await get_user(user_id)).get_fav())
+            except Exception as e:
+                logger.debug(f"获取用户 {user_id} 好感度失败，跳过该成员: {e}")
+        if not favorabilities:
+            return 0.0
+        return sum(favorabilities) / len(favorabilities)
+
+    async def consume_interest_tiredness_weight(self) -> float:
+        """获取本轮 interest 对困倦度的影响权重，并记录使用后的衰减
+
+        基础权重由会话类型（私聊 > 群聊）与最近发言成员的平均好感度决定；
+        同一会话中每使用一次就衰减 ``INTEREST_TIREDNESS_WEIGHT_DECAY``，
+        空闲时按 ``INTEREST_TIREDNESS_RECOVERY_HALF_LIFE`` 向基础权重恢复，
+        避免连续多轮高兴趣回复叠加出过大的困倦度偏移。
+        """
+        session_type = self.get_session_type()
+        base_weight = self.INTEREST_TIREDNESS_BASE_WEIGHT.get(
+            session_type, self.INTEREST_TIREDNESS_BASE_WEIGHT["group"]
+        )
+        avg_favorability = await self.get_recent_speaker_average_favorability()
+        base_weight *= self._favorability_weight_factor(avg_favorability)
+
+        now = datetime.now()
+        if self.interest_tiredness_weight is None:
+            weight = base_weight
+        else:
+            elapsed = max(0.0, (now - self.interest_tiredness_weight_updated_at).total_seconds())
+            recovery = math.pow(0.5, elapsed / self.INTEREST_TIREDNESS_RECOVERY_HALF_LIFE)
+            weight = base_weight + (self.interest_tiredness_weight - base_weight) * recovery
+        weight = max(0.0, weight)
+
+        self.interest_tiredness_weight = weight * self.INTEREST_TIREDNESS_WEIGHT_DECAY
+        self.interest_tiredness_weight_updated_at = now
+        logger.debug(
+            f"Interest tiredness weight: {weight:.3f} "
+            f"(base={base_weight:.3f}, avg_fav={avg_favorability:.3f}, "
+            f"next={self.interest_tiredness_weight:.3f})",
+        )
+        return weight
 
     @abstractmethod
     async def calculate_ghot_coefficient(self) -> None:

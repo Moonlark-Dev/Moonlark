@@ -208,8 +208,8 @@ await post_instant_memory(
 await judge_user_behavior(nickname, score=1, reason="有趣的发言")
 ```
 
-- 正分增加好感度，负分降低
-- 有冷却时间（正分 1 小时，负分 0.5 小时）和每日上限
+- 正分增加好感度，负分降低：每档 ±0.1 点展示值（+2 档 ±0.2 点），每日净变动最多 ±1.0 点
+- 有冷却时间（正分 1 小时，负分 0.5 小时）和每日上限；数值平衡见 `docs/favorability.md`
 - 评分后通过 reaction 反馈到具体消息
 
 ## 模型 Provider
