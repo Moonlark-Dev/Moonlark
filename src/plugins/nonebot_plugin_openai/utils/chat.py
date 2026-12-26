@@ -31,6 +31,7 @@ from .message import generate_message
 from .client import client
 from .model_config import get_model_for_identify
 from .sanitize import strip_nul, strip_tool_call_extras
+from .usage import record_token_usage
 
 T = TypeVar("T")
 T2 = TypeVar("T2", bound=BaseModel)
@@ -168,6 +169,10 @@ class LLMRequestSession(Generic[T2]):
         tool_choice = self.tool_choice if self.func_list else "none"
         messages = strip_tool_call_extras(strip_nul(self.messages))
         tools = strip_nul(self.func_list)
+        kwargs = dict(self.kwargs)
+        if config.openai_stream_include_usage:
+            # 流式响应默认不带 usage，需要显式要求平台在最后一个分片里返回
+            kwargs.setdefault("stream_options", {"include_usage": True})
         return await client.chat.completions.create(
             messages=messages,  # type: ignore
             model=self.model,
@@ -177,7 +182,7 @@ class LLMRequestSession(Generic[T2]):
             timeout=self.timeout_per_request,
             reasoning_effort=self.reasoning_effort or openai.omit,  # type: ignore
             stream=True,
-            **self.kwargs,
+            **kwargs,
         )
 
     async def _request_stream(self) -> AsyncGenerator[T2 | str, None]:
@@ -193,7 +198,11 @@ class LLMRequestSession(Generic[T2]):
         tool_calls: dict[int, dict[str, str]] = {}
         logger.info(f"[{self.identify}] 正在流式请求模型 {self.model} ...")
         stream = await self._create_stream_completion()
+        usage: Any = None
         async for chunk in stream:
+            chunk_usage = getattr(chunk, "usage", None)
+            if chunk_usage is not None:
+                usage = chunk_usage
             if self.on_stream_chunk is not None:
                 await self.on_stream_chunk(chunk)
             choices = getattr(chunk, "choices", None) or []
@@ -228,6 +237,7 @@ class LLMRequestSession(Generic[T2]):
                         state["arguments"] += str(function.arguments)
                 self._this_round_success = True
         logger.debug(f"{content_parts=} {tool_calls=}")
+        await record_token_usage(self.identify, self.model, usage)
         assistant_message: dict[str, Any] = {"role": "assistant", "content": "".join(content_parts) or None}
         if reasoning_parts:
             assistant_message["reasoning_content"] = "".join(reasoning_parts)
@@ -260,6 +270,7 @@ class LLMRequestSession(Generic[T2]):
         try:
             logger.info(f"[{self.identify}] 正在请求模型 {self.model} ...")
             completion = await self.create_completion()
+            await record_token_usage(self.identify, self.model, getattr(completion, "usage", None))
             logger.debug(f"{completion.choices=}")
             response = completion.choices[0]
         except openai.APITimeoutError as e:

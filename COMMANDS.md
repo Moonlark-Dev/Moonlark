@@ -585,6 +585,11 @@ Moonlark 投票
 - `/subaccount bind <子账号ID> <主账号ID> (绑定子账号)`
 - `/subaccount unbind <子账号ID> (解绑子账号)`
 - `/subaccount unbind <主账号ID> --all (解绑全部子账号)`
+## `token-usage`: Token 使用统计
+
+按应用标识统计 OpenAI 请求次数、Token 用量与缓存命中率（仅限超级用户）
+> 此指令仅 Moonlark 管理员可用。
+- `/token-usage (查看近 24 小时与近 7 天的 Token 使用统计)`
 ## `version`: 版本管理
 
 使用 git 和 nb_cli 管理版本，仅限 SUPERUSER
