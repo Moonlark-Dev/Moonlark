@@ -391,7 +391,10 @@ class MessageQueue:
         if display_only is None:
             display_only = data is not None
         return await self.context.push_assistant_message(
-            content, data=data, tool_calls=tool_calls, display_only=display_only,
+            content,
+            data=data,
+            tool_calls=tool_calls,
+            display_only=display_only,
         )
 
     async def remove_sent_message(self, message_id: str) -> bool:

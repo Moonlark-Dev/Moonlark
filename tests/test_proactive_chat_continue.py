@@ -172,10 +172,16 @@ async def test_judge_continue_topic_threshold_by_favorability() -> None:
 
     with patch("nonebot_plugin_decision.ask", side_effect=fake_ask):
         low = await pc.judge_continue_topic(
-            _conversation(), nickname="小明", favorability=300, favorability_level="挚友",
+            _conversation(),
+            nickname="小明",
+            favorability=300,
+            favorability_level="挚友",
         )
         high = await pc.judge_continue_topic(
-            _conversation(), nickname="小明", favorability=500, favorability_level="灵魂耦合",
+            _conversation(),
+            nickname="小明",
+            favorability=500,
+            favorability_level="灵魂耦合",
         )
 
     assert low is False  # 300（挚友档）要求 0.65
@@ -189,7 +195,10 @@ async def test_judge_continue_topic_handles_api_failure() -> None:
 
     with patch("nonebot_plugin_decision.ask", AsyncMock(side_effect=RuntimeError("decision down"))):
         result = await pc.judge_continue_topic(
-            _conversation(), nickname="小明", favorability=500, favorability_level="灵魂耦合",
+            _conversation(),
+            nickname="小明",
+            favorability=500,
+            favorability_level="灵魂耦合",
         )
 
     assert result is False
@@ -400,7 +409,9 @@ async def test_send_proactive_can_ignore_user_active_for_continue_chat() -> None
         patch("nonebot_plugin_chat.core.proactive_chat.send_proactive_private_message", send_mock),
         patch("nonebot.get_bot", return_value="bot-instance"),
     ):
-        result = await controller._send_proactive(decision, candidates, ignore_user_active=True)  # ruff: ignore[private-member-access]
+        result = await controller._send_proactive(
+            decision, candidates, ignore_user_active=True
+        )  # ruff: ignore[private-member-access]
 
     assert result == "已向 小明 发送主动私聊"
     send_mock.assert_awaited_once()

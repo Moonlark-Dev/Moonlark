@@ -113,7 +113,8 @@ async def _fmt_time_no_seconds(avg_seconds: float) -> str:
 async def _get_user_valid_records(session, user_id: str):
     result = await session.execute(
         select(RiseData.wake_time, RiseData.record_date).where(
-            RiseData.user_id == user_id, RiseData.valid == True,
+            RiseData.user_id == user_id,
+            RiseData.valid == True,
         ),  # noqa: E712
     )
     return result.all()

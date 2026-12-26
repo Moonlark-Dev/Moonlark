@@ -129,7 +129,11 @@ class SleepController:
         return delta
 
     async def handle_mention(
-        self, chat_context: list, session_name: str = "", nickname: str = "", session_id: str = "",
+        self,
+        chat_context: list,
+        session_name: str = "",
+        nickname: str = "",
+        session_id: str = "",
     ) -> bool:
         context_text = "\n".join(chat_context[-5:]) if chat_context else ""
 

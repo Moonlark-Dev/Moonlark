@@ -252,13 +252,18 @@ class ToolManager:
         return "\n".join(lines)
 
     async def change_sleep_status(
-        self, deal_type: Literal["ready", "delay"], delay_minutes: Optional[int] = None, reason: Optional[str] = None,
+        self,
+        deal_type: Literal["ready", "delay"],
+        delay_minutes: Optional[int] = None,
+        reason: Optional[str] = None,
     ) -> str:
         """修改睡觉状态，委托给session处理"""
         if self.processor is None:
             raise RuntimeError("processor is None")
         return await self.processor.session.change_sleep_status(
-            deal_type=deal_type, delay_minutes=delay_minutes, reason=reason,
+            deal_type=deal_type,
+            delay_minutes=delay_minutes,
+            reason=reason,
         )
 
     async def apply_unlimited_tokens(self, reason: str, message_count: int) -> str:
@@ -452,7 +457,10 @@ class ToolManager:
         return None
 
     async def push_note(
-        self, text: str, expire_hours: Optional[float] = None, keywords: Optional[str] = None,
+        self,
+        text: str,
+        expire_hours: Optional[float] = None,
+        keywords: Optional[str] = None,
     ) -> Optional[str]:
         # Get the note manager for this context
         if self.processor is None:

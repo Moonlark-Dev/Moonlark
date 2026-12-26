@@ -175,7 +175,9 @@ class LangHelper:
         **kwargs,
     ) -> None:
         await matcher.send(
-            await self.text(key, user_id, *args, **kwargs), at_sender=at_sender, reply_message=reply_message,
+            await self.text(key, user_id, *args, **kwargs),
+            at_sender=at_sender,
+            reply_message=reply_message,
         )
 
     async def finish(

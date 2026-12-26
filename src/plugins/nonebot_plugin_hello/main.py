@@ -88,10 +88,9 @@ async def _(event: Event, user_id: str = get_user_id(), session_id: str = get_gr
         await lang.send("at.unregistered", user_id)
     elif time_segment_name == "midnight":
         await lang.send("at.special.midnight", user_id)
-    elif (
-        random.random() <= 0.05
-        or (at_data["greetings"][cast("GreetingCountKey", f"{time_segment_name}_count")] == 20
-        and not at_data["greetings"][cast("GreetingKey", time_segment_name)])
+    elif random.random() <= 0.05 or (
+        at_data["greetings"][cast("GreetingCountKey", f"{time_segment_name}_count")] == 20
+        and not at_data["greetings"][cast("GreetingKey", time_segment_name)]
     ):
         await lang.send(f"at.special.{time_segment_name}", user_id)
         if not at_data["greetings"][cast("GreetingKey", time_segment_name)]:

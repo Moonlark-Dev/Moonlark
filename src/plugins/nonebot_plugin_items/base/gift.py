@@ -42,6 +42,10 @@ class GiftItem(Item, ABC):
 
         if description:
             return await self.lang.text(
-                "gift.prompt_with_description", stack.user_id, user_nickname, item_name, description,
+                "gift.prompt_with_description",
+                stack.user_id,
+                user_nickname,
+                item_name,
+                description,
             )
         return await self.lang.text("gift.prompt", stack.user_id, user_nickname, item_name)

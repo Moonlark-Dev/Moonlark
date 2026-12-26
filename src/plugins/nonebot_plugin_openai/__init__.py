@@ -22,8 +22,18 @@ require("nonebot_plugin_render")
 from nonebot_plugin_localstore import get_data_file
 
 from . import models  # ruff: ignore[unused-import] - 确保 ORM 模型被注册
-from .utils.chat import fetch_message as fetch_message, fetch_json as fetch_json, MessageFetcher as MessageFetcher, strip_json_codeblock as strip_json_codeblock
-from .utils.message import generate_message as generate_message, get_message as get_message, get_messages as get_messages, get_message_text as get_message_text
+from .utils.chat import (
+    fetch_message as fetch_message,
+    fetch_json as fetch_json,
+    MessageFetcher as MessageFetcher,
+    strip_json_codeblock as strip_json_codeblock,
+)
+from .utils.message import (
+    generate_message as generate_message,
+    get_message as get_message,
+    get_messages as get_messages,
+    get_message_text as get_message_text,
+)
 from .commands import model as _  # noqa: F401
 from .commands import token_usage as _  # ruff: ignore[unused-import]
 from .utils.functions import create_function_list as create_function_list

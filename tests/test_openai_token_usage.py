@@ -68,7 +68,9 @@ def test_extract_token_usage_supports_openai_and_deepseek_shapes() -> None:
     ) == TokenUsage(prompt_tokens=50, completion_tokens=5, cached_tokens=20)
     # 部分兼容网关使用 input/output 字段
     assert extract_token_usage({"input_tokens": 7, "output_tokens": 3}) == TokenUsage(
-        prompt_tokens=7, completion_tokens=3, cached_tokens=0,
+        prompt_tokens=7,
+        completion_tokens=3,
+        cached_tokens=0,
     )
     assert extract_token_usage(None) == TokenUsage()
 
@@ -113,10 +115,16 @@ async def test_results_sorted_by_7d_total_tokens(usage_db) -> None:
 
     now = datetime(2026, 12, 26, 12, 0, 0)
     await usage_module.record_token_usage(
-        "Small", "m", {"prompt_tokens": 10, "completion_tokens": 5}, recorded_at=now - timedelta(hours=1),
+        "Small",
+        "m",
+        {"prompt_tokens": 10, "completion_tokens": 5},
+        recorded_at=now - timedelta(hours=1),
     )
     await usage_module.record_token_usage(
-        "Large", "m", {"prompt_tokens": 100, "completion_tokens": 50}, recorded_at=now - timedelta(hours=2),
+        "Large",
+        "m",
+        {"prompt_tokens": 100, "completion_tokens": 50},
+        recorded_at=now - timedelta(hours=2),
     )
     result = await usage_module.get_identify_usage(now=now)
     assert [item.identify for item in result] == ["Large", "Small"]

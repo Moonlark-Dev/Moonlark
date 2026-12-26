@@ -883,7 +883,10 @@ class ChatContext:
         first_index = min((message.index for message in self._messages), default=0)
         system_prompt = await self.session.processor.generate_system_prompt()
         system_message = ContextMessage.from_openai(
-            self.session_id, system_prompt, block_id=PREAMBLE_BLOCK_ID, timestamp=datetime.now(),
+            self.session_id,
+            system_prompt,
+            block_id=PREAMBLE_BLOCK_ID,
+            timestamp=datetime.now(),
         )
         meta_message = ContextMessage(
             session_id=self.session_id,
@@ -1112,7 +1115,9 @@ class ChatContext:
             self._request_event_collection()
 
     async def absorb_messages(
-        self, messages: Sequence[OpenAIMessage], request_id: Optional[str] = None,
+        self,
+        messages: Sequence[OpenAIMessage],
+        request_id: Optional[str] = None,
     ) -> list[ContextMessage]:
         """把 message queue 的完整消息列表提交给 chat context 解析
 

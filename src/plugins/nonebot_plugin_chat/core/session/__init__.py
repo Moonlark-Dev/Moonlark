@@ -29,7 +29,9 @@ def get_session_directly(session_id: str) -> BaseSession:
 
 
 async def post_group_event(
-    session_id: str, event_prompt: str, trigger_mode: Literal["none", "probability", "all"],
+    session_id: str,
+    event_prompt: str,
+    trigger_mode: Literal["none", "probability", "all"],
 ) -> bool:
     """
     向指定会话发送事件

@@ -334,7 +334,8 @@ class BaseSession(ABC):
         """
         session_type = self.get_session_type()
         base_weight = self.INTEREST_TIREDNESS_BASE_WEIGHT.get(
-            session_type, self.INTEREST_TIREDNESS_BASE_WEIGHT["group"],
+            session_type,
+            self.INTEREST_TIREDNESS_BASE_WEIGHT["group"],
         )
         avg_favorability = await self.get_recent_speaker_average_favorability()
         base_weight *= self._favorability_weight_factor(avg_favorability)

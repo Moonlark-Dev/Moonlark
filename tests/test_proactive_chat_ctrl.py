@@ -321,7 +321,8 @@ async def test_send_proactive_prefers_session_with_available_bot() -> None:
         controller = ctrl.ProactiveChatController(moonlark_main=None)  # type: ignore[arg-type]
         candidates, _skipped = await controller._get_candidates()  # ruff: ignore[private-member-access]
         result = await controller._send_proactive(
-            ctrl.ProactiveDecision(target_nickname="小明", topic="你好"), candidates,
+            ctrl.ProactiveDecision(target_nickname="小明", topic="你好"),
+            candidates,
         )  # noqa: SLF001
 
     # bot 不可用的同名记录在候选筛选阶段就已被剔除

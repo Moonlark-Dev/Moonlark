@@ -34,7 +34,8 @@ class GroupSession(BaseSession):
     async def get_user_info(self, user_id: str) -> AdapterUserInfo:
         if isinstance(self.bot, OB11Bot):
             member_info = await self.bot.get_group_member_info(
-                group_id=int(self.adapter_group_id), user_id=int(user_id),
+                group_id=int(self.adapter_group_id),
+                user_id=int(user_id),
             )
             adapter_nickname = member_info["nickname"]
             user = await get_user(user_id)
@@ -59,7 +60,11 @@ class GroupSession(BaseSession):
                 if uid == user_id:
                     return AdapterUserInfo(nickname=nickname, sex="unknown", role="member", join_time=0, card=None)
         return AdapterUserInfo(
-            nickname=(await get_user(user_id)).get_nickname(), sex="unknown", role="member", join_time=0, card=None,
+            nickname=(await get_user(user_id)).get_nickname(),
+            sex="unknown",
+            role="member",
+            join_time=0,
+            card=None,
         )
 
     async def _get_ob11_group_users(self) -> dict[str, str]:
