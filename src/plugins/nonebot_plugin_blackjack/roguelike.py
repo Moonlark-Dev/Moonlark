@@ -286,7 +286,7 @@ def spade_count(cards: Sequence[Card]) -> int:
 
 
 def three_demons_condition(cards: Sequence[Card]) -> bool:
-    return sorted(card.rank for card in cards) == sorted(("7", "Q", "K"))
+    return sorted(card.rank for card in cards) == sorted(("J", "Q", "K"))
 
 
 # ---------- 获得卡牌与附术 ----------
@@ -484,7 +484,8 @@ def on_draw_card(room: "BlackjackRoom", player: "Player", card: Card) -> None:
             card.value_delta -= 1
     # 附术效果
     if card.enchantment == "gold":
-        state.gold += 1
+        state.gold += 5
+        card.enchantment = None
     elif card.enchantment == "kingdom":
         card.enchantment = None
         state.round_cap_bonus += 3

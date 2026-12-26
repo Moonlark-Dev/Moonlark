@@ -77,12 +77,15 @@ def test_on_draw_blessings() -> None:
     assert p3.roguelike.points_bonus == 10
     assert roguelike.current_points(room3, p3) == 28
 
-    # 附术·黄金 / 王国
+    # 附术·黄金（wiki：+5 且失去附术）/ 王国（失去附术并本轮上限 +3）
     room4 = _make_room_with_player()
     p4 = room4.add_player("u4", "nat4", "玩家4", auto_draw=False)
     p4.hand = [Card("5", "spade", "gold"), Card("6", "heart", "kingdom")]
     roguelike.on_draw_card(room4, p4, p4.hand[0])
-    assert p4.roguelike.gold == 1
+    assert p4.roguelike.gold == 5
+    assert p4.hand[0].enchantment is None
+    roguelike.on_draw_card(room4, p4, p4.hand[0])
+    assert p4.roguelike.gold == 5
     roguelike.on_draw_card(room4, p4, p4.hand[1])
     assert p4.hand[1].enchantment is None
     assert p4.roguelike.round_cap_bonus == 3
@@ -185,17 +188,19 @@ def test_bust_effects_and_three_demons() -> None:
     roguelike.on_bust(room2, p2)
     assert p2.roguelike.gold == 3
 
-    # 三位魔王：一张 7、一张 Q、一张 K → 点数 66，恢复 2 生命
+    # 三位魔王：一张 J、一张 Q、一张 K（三张肖像牌）→ 点数 66，恢复 2 生命
     room3 = _make_room_with_player()
     room3.initial_hp = 5
     p3 = room3.add_player("u3", "nat3", "玩家3", auto_draw=False)
     p3.hp = 2
     p3.deck = Deck(rng=random.Random(0), cards=[])
     roguelike.acquire_blessing(room3, p3, "three_demons")
-    p3.hand = [Card("7", "spade"), Card("Q", "heart"), Card("K", "club")]
+    p3.hand = [Card("J", "spade"), Card("Q", "heart"), Card("K", "club")]
     assert roguelike.settle_points(room3, p3) == 66
     _delta, heal = roguelike.settle_extras(room3, p3)
     assert heal == 2
+    assert not roguelike.three_demons_condition([Card("7", "spade"), Card("Q", "heart"), Card("K", "club")])
+    assert roguelike.three_demons_condition([Card("K", "club"), Card("J", "spade"), Card("Q", "heart")])
 
 
 def test_shop_buy_refresh_and_pending() -> None:
@@ -305,6 +310,7 @@ def _patch_messages(monkeypatch: pytest.MonkeyPatch) -> dict[str, AsyncMock]:
         "send_final_result": AsyncMock(),
         "send_ack": AsyncMock(),
         "send_shop": AsyncMock(),
+        "send_shop_overview": AsyncMock(),
         "send_reversal_prompt": AsyncMock(),
     }
     for name, mock in mocks.items():
@@ -471,3 +477,48 @@ async def test_reversal_offer_discard_keep(monkeypatch: pytest.MonkeyPatch) -> N
     assert player.hand == [keep_card]
     # 重开后不会残留待处理状态
     assert await room.resolve_discard("u1", True) == "no_pending"
+
+
+@pytest.mark.asyncio
+async def test_shop_overview_merges_all_players_into_one_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_blackjack import messages, roguelike
+    from nonebot_plugin_blackjack.cards import Card, Deck
+    from nonebot_plugin_blackjack.game import BlackjackRoom
+    from nonebot_plugin_larklang.__main__ import load_languages
+
+    await load_languages()
+    room = BlackjackRoom("group-rl-overview", "u1", bot=object(), event=object())
+    room.rng = random.Random(0)
+    room.roguelike_enabled = True
+    p1 = room.add_player("u1", "nat1", "小满", auto_draw=False)
+    p2 = room.add_player("u2", "nat2", "阿明", auto_draw=False)
+    for player in (p1, p2):
+        player.deck = Deck(rng=random.Random(0), cards=[Card("7", "spade") for _ in range(10)])
+        player.roguelike.gold = 6
+    p1.roguelike.shop = roguelike.ShopState(
+        offers=[
+            roguelike.ShopOffer("blessing", "parade", 6, 3, 0.5),
+            roguelike.ShopOffer("item", "pack_big", 1, 1),
+        ]
+    )
+    p2.roguelike.shop = roguelike.ShopState(
+        offers=[
+            roguelike.ShopOffer("blessing", "three_demons", 6, 6),
+            roguelike.ShopOffer("blessing", "fate_knot", 10, 10),
+        ]
+    )
+    markdown = await messages.build_shop_overview_markdown(room, [p1, p2])
+    plain = await messages.build_shop_overview_plain(room, [p1, p2])
+    for text in (markdown, plain):
+        assert "巫术商店总览" in text
+        assert "小满" in text and "阿明" in text
+        assert "花车游行" in text and "大牌牌包" in text
+        assert "三位魔王" in text and "命结" in text
+        assert "你自己的商店" in text
+        assert "[缺失:" not in text and "{}" not in text
+    assert "花车游行" in markdown and markdown.count("巫术商店总览") == 1
+    # 内容过长时退化为仅名称 / 价格，但依然只有一条文本
+    monkeypatch.setattr(messages, "SHOP_OVERVIEW_MAX_CHARS", 10)
+    compact = await messages.build_shop_overview_markdown(room, [p1, p2])
+    assert "花车游行" in compact and "结算时" not in compact
+    assert "小满" in compact and "阿明" in compact

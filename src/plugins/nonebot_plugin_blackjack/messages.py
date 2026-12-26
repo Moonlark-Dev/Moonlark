@@ -894,3 +894,147 @@ async def send_reversal_prompt(room: "BlackjackRoom", player: "Player", card: Ca
     text = await lang.text("reversal.body_plain", user_id, card.label)
     hint = await lang.text("reversal.hint_plain", user_id)
     await room.send(UniMessage(f"{text}\n{hint}"))
+
+
+# ---------- 巫术商店总览（多玩家合并为一条消息） ----------
+
+SHOP_OVERVIEW_MAX_CHARS = 3500
+
+
+async def _overview_offer_line(
+    offer: roguelike.ShopOffer,
+    index: int,
+    user_id: str,
+    *,
+    markdown: bool,
+    include_desc: bool,
+) -> str:
+    name, desc = await _offer_name_desc(offer.kind, offer.target_id, user_id)
+    sold = await lang.text("shop.sold", user_id) if offer.sold else ""
+    discount = await _discount_text(offer.discount, user_id)
+    if markdown:
+        if include_desc:
+            return await lang.text(
+                "shop.offer_md",
+                user_id,
+                index,
+                escape_markdown(name),
+                offer.price,
+                discount,
+                escape_markdown(desc),
+                sold,
+            )
+        return await lang.text(
+            "shop.overview_offer_md", user_id, index, escape_markdown(name), offer.price, discount, sold
+        )
+    if include_desc:
+        return await lang.text("shop.offer_plain", user_id, index, name, offer.price, discount, desc, sold)
+    return await lang.text("shop.overview_offer_plain", user_id, index, name, offer.price, discount, sold)
+
+
+async def _overview_player_lines(
+    player: "Player",
+    user_id: str,
+    *,
+    markdown: bool,
+    include_desc: bool,
+) -> list[str]:
+    shop = player.roguelike.shop
+    if shop is None:
+        return []
+    state = player.roguelike
+    nickname = escape_markdown(player.nickname) if markdown else player.nickname
+    lines = [
+        await lang.text(
+            "shop.overview_player_md" if markdown else "shop.overview_player_plain",
+            user_id,
+            nickname,
+            state.gold,
+            roguelike.regular_blessings(player),
+            config.blackjack_roguelike_max_blessings,
+            sum(1 for blessing_id in state.blessings if not roguelike.BLESSING_MAP[blessing_id].slot),
+        )
+    ]
+    if state.blessings:
+        names = [await lang.text(f"blessing.{blessing_id}.name", user_id) for blessing_id in state.blessings]
+        lines.append(await lang.text("shop.owned_blessings", user_id, "、".join(names)))
+    for index, offer in enumerate(shop.offers, start=1):
+        lines.append(await _overview_offer_line(offer, index, user_id, markdown=markdown, include_desc=include_desc))
+    if shop.done:
+        lines.append(await lang.text("shop.done_md" if markdown else "shop.done_plain", user_id))
+    return lines
+
+
+async def _build_shop_overview(
+    room: "BlackjackRoom",
+    players: Sequence["Player"],
+    *,
+    markdown: bool,
+    include_desc: bool,
+) -> str:
+    user_id = room.owner
+    header = [
+        await lang.text("shop.overview_title_md" if markdown else "shop.overview_title_plain", user_id),
+        await lang.text(
+            "shop.overview_note_md" if markdown else "shop.overview_note_plain",
+            user_id,
+            config.blackjack_roguelike_refresh_cost,
+        ),
+    ]
+    sections: list[str] = []
+    for player in players:
+        lines = await _overview_player_lines(player, user_id, markdown=markdown, include_desc=include_desc)
+        if lines:
+            sections.append("\n".join(lines))
+    separator = "\n\n" if markdown else "\n"
+    return separator.join(["\n".join(header), *sections])
+
+
+async def build_shop_overview_markdown(room: "BlackjackRoom", players: Sequence["Player"]) -> str:
+    text = await _build_shop_overview(room, players, markdown=True, include_desc=True)
+    if len(text) > SHOP_OVERVIEW_MAX_CHARS:
+        text = await _build_shop_overview(room, players, markdown=True, include_desc=False)
+    return text
+
+
+async def build_shop_overview_plain(room: "BlackjackRoom", players: Sequence["Player"]) -> str:
+    text = await _build_shop_overview(room, players, markdown=False, include_desc=True)
+    if len(text) > SHOP_OVERVIEW_MAX_CHARS:
+        text = await _build_shop_overview(room, players, markdown=False, include_desc=False)
+    return text
+
+
+async def _overview_buttons(room: "BlackjackRoom", players: Sequence["Player"]) -> list[Button]:
+    user_id = room.owner
+    prefix = get_command_prefix()
+    max_offers = max(
+        (len(player.roguelike.shop.offers) for player in players if player.roguelike.shop is not None),
+        default=0,
+    )
+    buttons: list[Button] = []
+    for index in range(1, max_offers + 1):
+        buttons.append(
+            Button(
+                "enter",
+                await lang.text("button.buy_n", user_id, index),
+                text=f"{prefix}{COMMAND} buy {index}",
+            )
+        )
+    buttons.append(Button("enter", await lang.text("button.refresh", user_id), text=f"{prefix}{COMMAND} refresh"))
+    buttons.append(Button("enter", await lang.text("button.done", user_id), text=f"{prefix}{COMMAND} done"))
+    return buttons
+
+
+async def send_shop_overview(room: "BlackjackRoom", players: Sequence["Player"]) -> None:
+    active = [player for player in players if player.roguelike.shop is not None]
+    if not active:
+        return
+    if isinstance(room.bot, QQBot):
+        text = await build_shop_overview_markdown(room, active)
+        message = UniMessage().style(text, "markdown")
+        buttons = await _overview_buttons(room, active)
+        if buttons:
+            message = message.keyboard(*buttons, row=4)
+    else:
+        message = UniMessage(await build_shop_overview_plain(room, active))
+    await room.send(message)

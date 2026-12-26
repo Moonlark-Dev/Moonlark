@@ -370,7 +370,7 @@ blessing:
     desc: "每轮开始时，若你的牌库中只有肖像牌，每有 1 张，本轮额外点数 +1。获得该祝福时，删除 2 张非肖像牌。"
   three_demons:
     name: 三位魔王
-    desc: "结算时，若你的手牌恰好为一张 7、一张 Q 和一张 K，将你的点数变为 66，并恢复 2 点生命。"
+    desc: "结算时，若你的手牌恰好为一张 J、一张 Q 和一张 K，将你的点数变为 66，并恢复 2 点生命。"
   manpower:
     name: 兵源完备
     desc: "每轮开始时，你的牌库每有 5 张牌，本轮点数上限 +2。"
@@ -393,7 +393,7 @@ enchant:
     desc: "抽到这张牌时，可以选择丢弃这张牌。"
   gold:
     name: 附术·黄金
-    desc: "抽到这张牌时，获得 1 巫术金块。"
+    desc: "抽到这张牌时，获得 5 巫术金块，该牌失去附术·黄金。"
   kingdom:
     name: 附术·王国
     desc: "抽到这张牌时，该牌失去附术·王国，本轮点数上限 +3。"
@@ -475,6 +475,14 @@ shop:
   done_plain: "已结束购物，等待其他玩家。"
   done_notice: "你已完成巫术商店购物。"
   timeout: "巫术商店等待超时，已自动完成购物。"
+  overview_title_md: "#### 🧙 巫术商店总览"
+  overview_title_plain: "【巫术商店总览】"
+  overview_note_md: "> 下方的购买 / 刷新（{} 金块）/ 完成按钮与指令都作用于**你自己的商店**；发送 `{__prefix__}blackjack shop` 可查看自己商店的完整说明。"
+  overview_note_plain: "下面的购买 / 刷新（{} 金块）/ 完成指令都作用于你自己的商店；发送 {__prefix__}blackjack shop 可查看自己商店的完整说明。"
+  overview_player_md: "**{}**｜金块 {}｜祝福 {}/{}（附加 {}）"
+  overview_player_plain: "{}｜金块 {}｜祝福 {}/{}（附加 {}）"
+  overview_offer_md: "{}. **{}**（{} 金块{}）{}"
+  overview_offer_plain: "{}. {}（{} 金块{}）{}"
 
 reversal:
   title_md: "#### ↩ 附术·回溯"

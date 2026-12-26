@@ -541,7 +541,7 @@ class BlackjackRoom:
         for player in players:
             player.roguelike.shop = None
             roguelike.open_shop(self, player)
-            await messages.send_shop(self, player)
+        await messages.send_shop_overview(self, players)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + config.blackjack_roguelike_shop_timeout
         timed_out = False
