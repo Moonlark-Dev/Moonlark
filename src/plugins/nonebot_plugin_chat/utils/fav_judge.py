@@ -40,9 +40,12 @@ from sqlalchemy import func, select
 from ..models import FavorJudgeRecord
 from .simhash import build_message_fingerprint, count_matching_fingerprints
 
-# 单次评价的好感度步长（score 的每一档）与每日累计变动上限
-FAV_JUDGE_STEP = 0.0004
-FAV_JUDGE_DAILY_LIMIT = 0.005
+# 单次评价的好感度步长（score 的每一档）与每日累计变动上限。
+# 展示值 = 内部值 * 1000，因此每档 ±0.1 展示值、每日最多 ±1.0 展示值：
+# 与 favorability.md.jinja 的“每 1 点增长代表一次日常互动”对齐——聊一整天
+# 由 AI 评价得到的好感度，与一次签到相当；5 次 +2 档或 10 次 +1 档封顶。
+FAV_JUDGE_STEP = 0.0001
+FAV_JUDGE_DAILY_LIMIT = 0.001
 
 # 评价冷却时间（小时）：提升好感度比降低好感度更严格
 FAV_JUDGE_COOLDOWN_HOURS_UP = 1.0

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -135,6 +135,116 @@ async def test_stream_manager_sends_fragments_and_finalizes(monkeypatch: pytest.
     assert await manager.consume_streamed_message("你好") is None
 
 
+async def test_qq_stream_sender_carries_suggestions_on_final_state() -> None:
+    """自动建议只在结束片（input_state=20）携带，不先发送状态 10"""
+    from nonebot.drivers import URL
+
+    from nonebot_plugin_chat.core import stream_mode
+
+    requests: list[Any] = []
+
+    class FakeAdapter:
+        @staticmethod
+        def get_api_base() -> URL:
+            return URL("https://example.com")
+
+    class FakeBot:
+        adapter = FakeAdapter()
+
+        @staticmethod
+        async def _request(request: Any) -> dict[str, str]:
+            requests.append(request)
+            return {"id": "stream-id"}
+
+    sender = stream_mode.QQStreamMessageSender(FakeBot(), "openid", "msg-id", 42)
+
+    await sender.send("你好", final=True, suggest_prompt=[{"text": "选项一"}])
+
+    payload = requests[0].json
+    assert payload["input_state"] == 20
+    assert payload["suggest_prompt"] == [{"text": "选项一"}]
+
+
+async def test_stream_manager_attaches_suggestions_to_deferred_final_fragment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """开启备选回复时最后一条流式消息推迟收尾，在本轮结束时附带自动建议"""
+    from nonebot_plugin_chat.core import stream_mode
+
+    payloads: list[dict[str, Any]] = []
+
+    async def fake_request(_bot: Any, _openid: str, payload: dict[str, Any]) -> dict[str, str]:
+        payloads.append(payload)
+        return {"id": "stream-id"}
+
+    monkeypatch.setattr(stream_mode, "request_stream_message", fake_request)
+    manager, _ = _make_stream_manager()
+    manager._defer_finalization = True
+
+    await manager.handle_stream_chunk(_tool_call_chunk('{"message_content": "你好"}', finish="tool_calls"))
+
+    # finish_reason 时先不发结束片，等本轮生成完备选回复
+    assert [payload["input_state"] for payload in payloads] == [1]
+    assert await manager.consume_streamed_message("你好") == "stream-id"
+
+    await manager.finish_round(["选项一", "选项二"])
+
+    assert [payload["input_state"] for payload in payloads] == [1, 20]
+    assert payloads[-1]["content_raw"] == "你好"
+    assert payloads[-1]["suggest_prompt"] == [{"text": "选项一"}, {"text": "选项二"}]
+
+
+async def test_stream_manager_finalizes_deferred_fragment_without_suggestions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """备选回复生成失败或为空时，推迟收尾的消息仍按普通结束片（state 10）收尾"""
+    from nonebot_plugin_chat.core import stream_mode
+
+    payloads: list[dict[str, Any]] = []
+
+    async def fake_request(_bot: Any, _openid: str, payload: dict[str, Any]) -> dict[str, str]:
+        payloads.append(payload)
+        return {"id": "stream-id"}
+
+    monkeypatch.setattr(stream_mode, "request_stream_message", fake_request)
+    manager, _ = _make_stream_manager()
+    manager._defer_finalization = True
+
+    await manager.handle_stream_chunk(_tool_call_chunk('{"message_content": "你好"}', finish="tool_calls"))
+    assert await manager.consume_streamed_message("你好") == "stream-id"
+
+    await manager.finish_round([])
+
+    assert [payload["input_state"] for payload in payloads] == [1, 10]
+    assert "suggest_prompt" not in payloads[-1]
+
+
+async def test_stream_manager_loads_stream_and_gal_mode_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    """同时开启流式发送与备选回复时，流式消息延迟最后一片以附带自动建议"""
+    from nonebot_plugin_chat.core import stream_mode
+
+    session = SimpleNamespace(
+        session_id="qq_1",
+        get_session_type=lambda: "private",
+        adapter_user_id="openid",
+    )
+    manager = stream_mode.StreamModeManager(SimpleNamespace(session=session))
+    config = SimpleNamespace(stream=True, gal_mode=True)
+
+    class _FakeDBSession:
+        async def __aenter__(self) -> Any:
+            return SimpleNamespace(get=AsyncMock(return_value=config))
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(stream_mode, "get_session", lambda: _FakeDBSession())
+    monkeypatch.setattr(stream_mode, "get_main_account", AsyncMock(return_value="123"))
+
+    assert await manager._load_enabled() is True
+    assert manager._defer_finalization is True
+
+
 async def test_stream_manager_does_not_send_when_not_qq() -> None:
     """没有 QQ 流式发送目标时只切换请求模式，不影响普通发送"""
     from nonebot_plugin_chat.core.stream_mode import StreamModeManager
@@ -162,7 +272,7 @@ async def test_send_message_skips_delivery_for_streamed_content() -> None:
 
     processor = SimpleNamespace(
         stream_mode=SimpleNamespace(consume_streamed_message=AsyncMock(return_value="stream-id")),
-        gal_mode=SimpleNamespace(should_buffer=lambda: False),
+        gal_mode=SimpleNamespace(should_buffer=lambda: False, record_streamed_message=Mock()),
         session=SimpleNamespace(
             get_session_type=lambda: "private",
             text=AsyncMock(return_value="消息已通过流式发送。"),
@@ -170,6 +280,7 @@ async def test_send_message_skips_delivery_for_streamed_content() -> None:
         ),
         consecutive_message_count=0,
         _record_sent_message=AsyncMock(),
+        _remember_sent_message=Mock(),
         _record_reply_timing=lambda *_, **__: None,
     )
 
@@ -178,6 +289,8 @@ async def test_send_message_skips_delivery_for_streamed_content() -> None:
     assert result == "消息已通过流式发送。"
     processor.stream_mode.consume_streamed_message.assert_awaited_once_with("你好")
     processor._record_sent_message.assert_awaited_once_with("你好", "stream-id")
+    # 流式发送不经过发送缓存，正文要记给 gal-mode 用于生成本轮备选回复
+    processor.gal_mode.record_streamed_message.assert_called_once_with("你好")
 
 
 def _make_send_processor(*, streaming: bool) -> SimpleNamespace:
@@ -245,8 +358,8 @@ async def test_stream_manager_streaming_requires_supported_provider_and_platform
     assert not manager.streaming
 
 
-async def test_chat_stream_command_toggles_and_disables_gal_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``/chat stream on`` 写入 stream 并关闭 gal_mode，反之只写 stream"""
+async def test_chat_stream_command_toggles_and_keeps_gal_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``/chat stream on|off`` 只写 stream，不再关闭可以共存的 gal_mode"""
     from nonebot_plugin_chat.matcher import chat as module
 
     class _Stop(Exception):
@@ -280,15 +393,16 @@ async def test_chat_stream_command_toggles_and_disables_gal_mode(monkeypatch: py
         await handler.handle_stream()
     config = handler.session.merge.await_args.args[0]
     assert config.stream is True
-    assert config.gal_mode is False
-    assert finished == ["command.stream.enabled_gal_disabled"]
+    # 流式发送与备选回复可以同时开启
+    assert config.gal_mode is True
+    assert finished == ["command.stream.enabled"]
 
     finished.clear()
-    handler = make_handler(SimpleNamespace(enabled=True, stream=True, gal_mode=False), ["stream", "off"])
+    handler = make_handler(SimpleNamespace(enabled=True, stream=True, gal_mode=True), ["stream", "off"])
     with pytest.raises(_Stop):
         await handler.handle_stream()
     assert handler.private_config.stream is False
-    assert handler.private_config.gal_mode is False
+    assert handler.private_config.gal_mode is True
     assert finished == ["command.stream.disabled"]
 
 
@@ -326,8 +440,8 @@ async def test_chat_stream_command_shows_default_off_state(monkeypatch: pytest.M
     handler.session.merge.assert_not_awaited()
 
 
-async def test_gal_mode_enable_disables_stream(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``/gal-mode on`` 与流式发送互斥：会关闭 stream 并提示"""
+async def test_gal_mode_enable_keeps_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``/gal-mode on`` 不再关闭流式发送"""
     from nonebot_plugin_chat.matcher import gal_mode as module
 
     class _Stop(Exception):
@@ -353,8 +467,8 @@ async def test_gal_mode_enable_disables_stream(monkeypatch: pytest.MonkeyPatch) 
         )
 
     assert existing.gal_mode is True
-    assert existing.stream is False
-    assert finished == ["command.gal_mode.enabled_stream_disabled"]
+    assert existing.stream is True
+    assert finished == ["command.gal_mode.enabled"]
 
 
 async def test_openai_stream_accumulates_content_and_tool_calls(monkeypatch: pytest.MonkeyPatch) -> None:

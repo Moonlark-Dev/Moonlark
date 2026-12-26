@@ -88,12 +88,14 @@ async def test_finish_round_sends_last_message_with_suggestions() -> None:
     manager._generate_suggestions = AsyncMock(return_value=["选项一", "选项二"])
     await manager.enqueue("最后一条", None, 0)
 
-    await manager.finish_round()
+    stream_suggestions = await manager.finish_round()
 
     processor.deliver_buffered_message.assert_awaited_once()
     message, suggestions = processor.deliver_buffered_message.await_args.args
     assert message.content == "最后一条"
     assert suggestions == ["选项一", "选项二"]
+    # 备选回复已经跟随缓存消息发出，不再交给流式消息
+    assert stream_suggestions == []
     assert not manager.should_buffer()
     assert manager.pending_contents == []
 
@@ -108,6 +110,23 @@ async def test_finish_round_without_messages_does_nothing() -> None:
 
     manager._generate_suggestions.assert_not_awaited()
     processor.deliver_buffered_message.assert_not_awaited()
+
+
+async def test_finish_round_returns_suggestions_for_streamed_messages() -> None:
+    """流式发送的消息不进入缓存，备选回复交给流式消息结束片附带"""
+    manager, processor = _make_manager()
+    processor.deliver_buffered_message = AsyncMock()
+    manager._generate_suggestions = AsyncMock(return_value=["选项一", "选项二"])
+
+    manager.record_streamed_message("已经流式发出的消息")
+
+    stream_suggestions = await manager.finish_round()
+
+    assert stream_suggestions == ["选项一", "选项二"]
+    processor.deliver_buffered_message.assert_not_awaited()
+    manager._generate_suggestions.assert_awaited_once()
+    # 流式消息只记录到本轮发送记录里，不进入发送缓存
+    assert manager.pending_contents == []
 
 
 async def test_generation_failure_still_sends_message() -> None:
@@ -208,18 +227,36 @@ async def test_gal_mode_command_persists_switch(monkeypatch: pytest.MonkeyPatch)
     assert config.user_id == "123"
     assert config.enabled is True
     assert config.gal_mode is True
-    # 流式发送与备选回复互斥：新记录在开启备选回复时流式发送保持关闭
+    # 流式发送默认关闭，但不再是互斥关系：新记录只写 gal_mode
     assert config.stream is False
-    assert finished[0][0] == "command.gal_mode.enabled_stream_disabled"
+    assert finished[0][0] == "command.gal_mode.enabled"
 
-    existing = SimpleNamespace(enabled=True, gal_mode=True, stream=False)
+    existing = SimpleNamespace(enabled=True, gal_mode=False, stream=True)
     session = SimpleNamespace(get=AsyncMock(return_value=existing), merge=AsyncMock(), commit=AsyncMock())
-    message = SimpleNamespace(extract_plain_text=lambda: "off")
 
     with pytest.raises(_Stop):
-        await module._(event=SimpleNamespace(), session=session, message=message, user_id="123")
+        await module._(
+            event=SimpleNamespace(),
+            session=session,
+            message=SimpleNamespace(extract_plain_text=lambda: "on"),
+            user_id="123",
+        )
+
+    assert existing.gal_mode is True
+    # 开启备选回复不再关闭流式发送
+    assert existing.stream is True
+    assert finished[-1][0] == "command.gal_mode.enabled"
+
+    with pytest.raises(_Stop):
+        await module._(
+            event=SimpleNamespace(),
+            session=session,
+            message=SimpleNamespace(extract_plain_text=lambda: "off"),
+            user_id="123",
+        )
 
     assert existing.gal_mode is False
+    assert existing.stream is True
     assert finished[-1][0] == "command.gal_mode.disabled"
 
 
@@ -306,6 +343,7 @@ async def test_gal_mode_prompt_renders_expected_inputs() -> None:
 
     assert '"replies"' in system
     assert "1~3" in system
+    assert "最多 20 个汉字" in system
     # 备选回复要以用户（而不是 Moonlark）的身份生成
     assert "不是 Moonlark 本人" in system
     assert "此用户的第一人称口吻" in system
@@ -317,37 +355,28 @@ async def test_gal_mode_prompt_renders_expected_inputs() -> None:
     assert "## 你" in user
 
 
+class _FakeAdapter:
+    @staticmethod
+    def get_name() -> str:
+        return "QQ"
+
+
 class _FakeQQBot:
     """仅用于 isinstance(bot, QQBot) 判断的假机器人"""
 
+    adapter = _FakeAdapter()
+
 
 class _FakeUniMessage:
-    """记录 style / keyboard / reply / send 调用的假 UniMessage"""
+    """记录 reply / send 调用的假 UniMessage"""
 
     instances: list["_FakeUniMessage"] = []
 
     def __init__(self, text: str = "") -> None:
         self.content = text
-        self.styles: list[str] = []
-        self.buttons: list[Any] = []
-        self.keyboard_row: int | None = None
         self.reply_id: str | None = None
         self.send = AsyncMock(return_value=SimpleNamespace(msg_ids=[{"message_id": "mid-1"}]))
         _FakeUniMessage.instances.append(self)
-
-    def style(self, content: str, style: str) -> "_FakeUniMessage":
-        self.content = content
-        self.styles.append(style)
-        return self
-
-    def text(self, text: str) -> "_FakeUniMessage":
-        self.content = text
-        return self
-
-    def keyboard(self, *buttons: Any, row: int | None = None) -> "_FakeUniMessage":
-        self.buttons = list(buttons)
-        self.keyboard_row = row
-        return self
 
     def reply(self, reply_id: str) -> "_FakeUniMessage":
         self.reply_id = reply_id
@@ -357,7 +386,18 @@ class _FakeUniMessage:
         return self.content
 
 
-def _make_deliver_processor(monkeypatch: pytest.MonkeyPatch, formatted_text: str) -> Any:
+def _make_qq_private_target() -> Any:
+    from nonebot_plugin_alconna import Target
+
+    return Target("openid", private=True, source="event-mid", extra={"qq.reply_seq": 5})
+
+
+def _make_deliver_processor(
+    monkeypatch: pytest.MonkeyPatch,
+    formatted_text: str,
+    *,
+    target: Any = None,
+) -> Any:
     """构造调用 _deliver_message 需要的最小 processor"""
     import nonebot_plugin_chat.core.processor as module
     from nonebot_plugin_chat.core.processor import MessageProcessor
@@ -368,71 +408,104 @@ def _make_deliver_processor(monkeypatch: pytest.MonkeyPatch, formatted_text: str
     processor = MessageProcessor.__new__(MessageProcessor)
     processor.session = SimpleNamespace(
         format_message=AsyncMock(return_value=_FakeUniMessage(formatted_text)),
-        target=None,
+        target=target,
         bot=_FakeQQBot(),
         on_cache_posted=AsyncMock(),
         last_activate=None,
     )
     processor.consecutive_message_count = 0
-    processor.unanalyzed_message_count = 0
     processor.openai_messages = SimpleNamespace(append_assistant_message=AsyncMock())
+    processor.sent_message_refunds = {}
     processor._record_reply_timing = lambda *args, **kwargs: None
     return processor
 
 
-async def test_deliver_message_sends_markdown_with_suggestion_buttons(
+async def test_deliver_message_sends_qq_auto_suggestions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """QQ 平台下最后一条消息以 markdown 发送，并附带备选回复按钮"""
+    """QQ 官方私聊用 suggest_prompt 附带备选回复，不再走 markdown + 按钮"""
     import nonebot_plugin_chat.core.processor as module
 
-    processor = _make_deliver_processor(monkeypatch, "你好.喵")
-    monkeypatch.setattr(module, "QQBot", _FakeQQBot)
+    target = _make_qq_private_target()
+    processor = _make_deliver_processor(monkeypatch, "你好喵", target=target)
+    calls: list[dict[str, Any]] = []
+
+    async def fake_send_c2c_message(bot: Any, openid: str, content: str, **kwargs: Any) -> dict[str, str]:
+        calls.append({"openid": openid, "content": content, **kwargs})
+        return {"id": "qq-mid"}
+
+    monkeypatch.setattr(module, "send_c2c_message", fake_send_c2c_message)
 
     sent_msg_id = await processor._deliver_message(
-        "你好.喵",
+        "你好喵",
         "reply-id",
         0,
-        markdown=True,
-        suggestions=["选项一", "选项二"],
+        suggestions=["选项一", "x" * 30],
     )
 
-    sent = _FakeUniMessage.instances[-1]
-    assert sent_msg_id == "mid-1"
-    assert sent.styles == ["markdown"]
-    assert "\\." in sent.content
-    assert [button.label for button in sent.buttons] == ["选项一", "选项二"]
-    assert [button.text for button in sent.buttons] == ["选项一", "选项二"]
-    # 每个备选回复按钮各占一行：row=1 交给 QQ 键盘排版
-    assert sent.keyboard_row == 1
-    # markdown 消息不附带引用
-    assert sent.reply_id is None
-    sent.send.assert_awaited_once()
+    assert sent_msg_id == "qq-mid"
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["openid"] == "openid"
+    assert call["content"] == "你好喵"
+    assert call["msg_id"] == "event-mid"
+    # 与适配器一致：发送前把 qq.reply_seq 递增后再使用
+    assert call["msg_seq"] == 6
+    assert target.extra["qq.reply_seq"] == 6
+    assert call["message_reference"] == "reply-id"
+    # 超过平台限制的备选回复在发送前截断到 20 个字
+    assert call["suggest_prompt"] == [{"text": "选项一"}, {"text": "x" * 20}]
+    # 没有走普通 UniMessage 发送
+    assert _FakeUniMessage.instances[-1].send.await_count == 0
     processor.openai_messages.append_assistant_message.assert_awaited_once()
 
 
-async def test_deliver_message_keeps_plain_message_for_other_adapters(
+async def test_deliver_message_falls_back_when_auto_suggestions_fail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """非 QQ 平台不支持按钮：最后一条消息按普通消息发送，不套 markdown"""
+    """自动建议发送失败时退回普通消息，避免消息丢失"""
+    import nonebot_plugin_chat.core.processor as module
+
+    processor = _make_deliver_processor(monkeypatch, "你好喵", target=_make_qq_private_target())
+
+    async def fake_send_c2c_message(*args: Any, **kwargs: Any) -> dict[str, str]:
+        raise RuntimeError("自动建议不可用")
+
+    monkeypatch.setattr(module, "send_c2c_message", fake_send_c2c_message)
+
+    sent_msg_id = await processor._deliver_message("你好喵", "reply-id", 0, suggestions=["选项一"])
+
+    sent = _FakeUniMessage.instances[-1]
+    assert sent_msg_id == "mid-1"
+    assert sent.reply_id == "reply-id"
+    sent.send.assert_awaited_once()
+
+
+async def test_deliver_message_ignores_suggestions_for_other_adapters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """其它适配器不支持自动建议：最后一条消息按普通消息发送"""
     import nonebot_plugin_chat.core.processor as module
 
     processor = _make_deliver_processor(monkeypatch, "你好喵")
     monkeypatch.setattr(module, "QQBot", type("NotQQBot", (), {}))
 
-    await processor._deliver_message("你好喵", None, 0, markdown=True, suggestions=["选项一"])
+    await processor._deliver_message("你好喵", None, 0, suggestions=["选项一"])
 
     sent = _FakeUniMessage.instances[0]
-    assert sent.styles == []
-    assert sent.buttons == []
     sent.send.assert_awaited_once()
 
 
-async def test_button_label_is_truncated_for_long_suggestions() -> None:
-    """按钮 label 过长时截断，但回传文本保持完整"""
-    from nonebot_plugin_chat.core.processor import MessageProcessor
+async def test_deliver_message_sends_normal_text_without_suggestions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """没有备选回复时 QQ 私聊仍走普通发送"""
+    import nonebot_plugin_chat.core.processor as module
 
-    long_reply = "这是一条非常长的备选回复" * 3
+    processor = _make_deliver_processor(monkeypatch, "你好喵", target=_make_qq_private_target())
+    monkeypatch.setattr(module, "send_c2c_message", AsyncMock(side_effect=AssertionError("不应调用")))
 
-    assert MessageProcessor._button_label(long_reply) == f"{long_reply[:19]}…"
-    assert MessageProcessor._button_label("短回复") == "短回复"
+    await processor._deliver_message("你好喵", None, 0)
+
+    sent = _FakeUniMessage.instances[-1]
+    sent.send.assert_awaited_once()

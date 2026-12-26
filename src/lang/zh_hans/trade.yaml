@@ -36,6 +36,9 @@ main:
     {hint}
   hint: 发送 {__prefix__}trade buy 买入、{__prefix__}trade sell 卖出（详见 {__prefix__}help trade）。
   hint_closed: 休市期间无法交易，开市后可继续操作（详见 {__prefix__}help trade）。
+holding:
+  cost: 持仓均价：{average_cost} VimCoin/股（含手续费）
+  cost_empty: 持仓均价：—
 panel:
   title: "## 📈 Moonlark 证券交易所"
   status_open: "> 🟢 **交易中** · 每日 08:00–24:00"
@@ -53,6 +56,7 @@ panel:
   trading: "- 买入 **{daily_bought}/{daily_limit}** 股 · 卖出 **{daily_sold}/{daily_limit}** 股"
   hint: "发送 {__prefix__}trade buy 买入、{__prefix__}trade sell 卖出（详见 {__prefix__}help trade）。"
   hint_closed: "休市期间无法交易，开市后可继续操作（详见 {__prefix__}help trade）。"
+  web_link: "网页版交易：{url}"
 buy:
   success: |
     买入成功！
@@ -62,6 +66,7 @@ buy:
     手续费：{fee} VimCoin
     总支出：{amount} VimCoin
     当前持股：{shares_after} 股（可卖 {sellable_after} 股，冻结 {frozen_after} 股）
+    {holding_cost}
     今日买入：{daily_bought}/{daily_limit} 股
     当前余额：{balance_after} VimCoin
     {note}
@@ -76,6 +81,7 @@ sell:
     手续费：{fee} VimCoin
     实际到账：{amount} VimCoin
     当前持股：{shares_after} 股（可卖 {sellable_after} 股，冻结 {frozen_after} 股）
+    {holding_cost}
     今日卖出：{daily_sold}/{daily_limit} 股
     当前余额：{balance_after} VimCoin
     {note}
@@ -122,3 +128,11 @@ button:
   sell: 卖出
   sell_all: 卖出全部
   refresh: 刷新行情
+  daily_kline: 日K线
+  rank: 盈亏排行
+  chart_5m: 五分钟K线
+  market: 查看行情
+  open_web: 打开网页
+web:
+  buy_success: "买入成功：{shares} 股，成交价 {price} VimCoin，支出 {amount} VimCoin"
+  sell_success: "卖出成功：{shares} 股，成交价 {price} VimCoin，到账 {amount} VimCoin"

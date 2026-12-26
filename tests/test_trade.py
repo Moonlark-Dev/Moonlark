@@ -559,6 +559,8 @@ async def test_buy_fee_and_impact():
     assert result.sellable_after == 0
     assert result.daily_bought == 100
     assert result.balance_after == pytest.approx(990.0)
+    # 持仓均价按含手续费的总支出摊薄：1010 / 100 股
+    assert result.average_cost_after == pytest.approx(10.10)
     assert state.float_shares == 99900
 
     holding = session.objects[(Holding, FakeUser.user_id)]
@@ -653,18 +655,73 @@ async def test_sell_t_plus_1_and_daily_cap():
     assert result.impact == pytest.approx(0.001)
     assert result.new_price == pytest.approx(9.99)
     assert result.shares_after == 0
+    assert result.average_cost_after == pytest.approx(0.0)
     assert holding.cost_basis == 0.0
     assert holding.total_sold == pytest.approx(990.0)
     assert state.float_shares == 100000
     assert user.vimcoin == pytest.approx(990.0)
 
     session = FakeSession()
-    session.add(make_holding(shares=100, frozen_shares=0, cost_basis=1010.0, daily_sold=950))
+    holding = make_holding(shares=100, frozen_shares=0, cost_basis=1010.0, daily_sold=950)
+    session.add(holding)
     state = make_state(float_shares=99900)
     user = FakeUser()
     result = await execute_sell(session, state, user, "all", datetime(2026, 11, 19, 10, 0))
     assert result.shares == 50
     assert result.capped_reason == "daily"
+    # 卖出只按均价结转成本，剩余 50 股的均价保持不变
+    assert result.average_cost_after == pytest.approx(10.10)
+    assert holding.cost_basis == pytest.approx(505.0)
+
+
+@pytest.mark.asyncio
+async def test_trade_result_shows_holding_average_cost():
+    """买卖结果要带持仓均价（含手续费）；清仓后没有均价可展示"""
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    line = await trade_main.holding_cost_line("tester", MagicMock(shares_after=100, average_cost_after=10.1))
+    assert line == "持仓均价：10.10 VimCoin/股（含手续费）"
+
+    empty = await trade_main.holding_cost_line("tester", MagicMock(shares_after=0, average_cost_after=0.0))
+    assert empty == "持仓均价：—"
+
+    buy_text = await trade_main.lang.text(
+        "buy.success",
+        "tester",
+        price="10.00",
+        shares=100,
+        gross="1000.00",
+        fee="10.00",
+        amount="1010.00",
+        shares_after=100,
+        sellable_after=0,
+        frozen_after=100,
+        holding_cost=line,
+        daily_bought=100,
+        daily_limit=1000,
+        balance_after="990.00",
+        note="",
+    )
+    assert line in buy_text.splitlines()
+
+    sell_text = await trade_main.lang.text(
+        "sell.success",
+        "tester",
+        price="10.00",
+        shares=100,
+        gross="1000.00",
+        fee="10.00",
+        amount="990.00",
+        shares_after=50,
+        sellable_after=50,
+        frozen_after=0,
+        holding_cost=line,
+        daily_sold=100,
+        daily_limit=1000,
+        balance_after="990.00",
+        note="",
+    )
+    assert line in sell_text.splitlines()
 
 
 @pytest.mark.asyncio
@@ -1179,14 +1236,6 @@ def test_help_does_not_expose_internal_mechanism():
         assert usage[: match.start()].strip().startswith("trade")
 
 
-def test_keyboard_row():
-    from nonebot_plugin_trade.__main__ import _keyboard_row
-
-    assert _keyboard_row(3) is None
-    assert _keyboard_row(4) == 2
-    assert _keyboard_row(5) == 3
-
-
 @pytest.mark.asyncio
 async def test_trade_keyboard_buttons():
     from nonebot_plugin_trade import __main__ as trade_main
@@ -1195,19 +1244,98 @@ async def test_trade_keyboard_buttons():
         patch.object(trade_main.lang, "text", new=AsyncMock(return_value="按钮")),
         patch.object(trade_main, "get_command_prefix", return_value="/"),
     ):
-        buttons = await trade_main.build_trade_keyboard("10001")
+        rows = await trade_main.build_trade_keyboard("10001")
 
-    assert [button.text for button in buttons] == [
+    # 交易面板键盘 3 行：买入、卖出各一行，刷新行情/日 K 线/盈亏排行占一行
+    assert [[button.text for button in row] for row in rows] == [
+        ["/trade buy ", "/trade buy all"],
+        ["/trade sell ", "/trade sell all"],
+        ["/trade", "/trade history", "/trade rank"],
+    ]
+    # 买入/卖出按钮改成 input 类型：点击只预填指令，股数由用户自己填（enter 会直接发出固定数量）
+    assert [[button.flag for button in row] for row in rows] == [
+        ["input", "enter"],
+        ["input", "enter"],
+        ["enter", "enter", "enter"],
+    ]
+    assert rows[0][0].label == "按钮"
+    assert rows[1][0].label == "按钮"
+
+
+@pytest.mark.asyncio
+async def test_trade_result_keyboard_keeps_original_buttons():
+    """买入/卖出结果消息的键盘保持原样：5 个按钮分两行（3 + 2）"""
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    with (
+        patch.object(trade_main.lang, "text", new=AsyncMock(return_value="按钮")),
+        patch.object(trade_main, "get_command_prefix", return_value="/"),
+    ):
+        rows = await trade_main.build_trade_result_keyboard("10001")
+
+    assert [len(row) for row in rows] == [3, 2]
+    assert [button.text for row in rows for button in row] == [
         "/trade buy ",
         "/trade buy all",
         "/trade sell ",
         "/trade sell all",
         "/trade",
     ]
-    # 买入/卖出按钮改成 input 类型：点击只预填指令，股数由用户自己填（enter 会直接发出固定数量）
-    assert [button.flag for button in buttons] == ["input", "enter", "input", "enter", "enter"]
-    assert buttons[0].label == "按钮"
-    assert buttons[2].label == "按钮"
+
+
+@pytest.mark.asyncio
+async def test_history_and_rank_keyboards_use_one_button_per_row():
+    """日 K 线历史键盘 2 行、收益排行榜键盘 1 行：每行只放一个按钮"""
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    with (
+        patch.object(trade_main.lang, "text", new=AsyncMock(return_value="按钮")),
+        patch.object(trade_main, "get_command_prefix", return_value="/"),
+    ):
+        history_rows = await trade_main.build_history_keyboard("10001")
+        rank_rows = await trade_main.build_rank_keyboard("10001")
+
+    assert [[button.text for button in row] for row in history_rows] == [["/trade rank"], ["/trade"]]
+    assert [len(row) for row in history_rows] == [1, 1]
+    assert [[button.text for button in row] for row in rank_rows] == [["/trade"]]
+
+
+@pytest.mark.asyncio
+async def test_send_trade_keyboard_appends_one_segment_per_row(monkeypatch: pytest.MonkeyPatch):
+    """键盘按行分段发送：一个 Keyboard 段就是 QQ 的一行，不会被 row 参数重新平均分行"""
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    recorded: dict[str, object] = {}
+
+    class FakeMessage:
+        def __init__(self) -> None:
+            self.text = ""
+            self.rows: list[list[str]] = []
+
+        def style(self, text: str, _kind: str) -> "FakeMessage":
+            self.text = text
+            return self
+
+        def keyboard(self, *buttons: object, **_kwargs: object) -> "FakeMessage":
+            self.rows.append([button.text for button in buttons])  # type: ignore[attr-defined]
+            return self
+
+        async def send(self, **_kwargs: object) -> None:
+            recorded["message"] = self
+
+    monkeypatch.setattr(trade_main, "UniMessage", FakeMessage)
+    finished = AsyncMock()
+    monkeypatch.setattr(trade_main.trade, "finish", finished)
+
+    rows = [
+        [trade_main.Button("enter", "甲", text="/trade")],
+        [trade_main.Button("enter", "乙", text="/trade"), trade_main.Button("enter", "丙", text="/trade")],
+    ]
+    await trade_main.send_trade_keyboard(MagicMock(), MagicMock(), "面板文本", rows)
+
+    assert recorded["message"].text == "面板文本"  # type: ignore[attr-defined]
+    assert recorded["message"].rows == [["/trade"], ["/trade", "/trade"]]  # type: ignore[attr-defined]
+    finished.assert_awaited()
 
 
 @pytest.mark.asyncio
@@ -1438,7 +1566,7 @@ async def test_send_history_chart_sends_caption_and_image_for_other_adapters(mon
     finished = AsyncMock()
     monkeypatch.setattr(trade_main.trade, "finish", finished)
 
-    await trade_main.send_history_chart(MagicMock(), MagicMock(), "日 K 说明", b"chart-image")
+    await trade_main.send_history_chart(MagicMock(), MagicMock(), "10001", "日 K 说明", b"chart-image")
 
     assert sent["message"].texts == ["日 K 说明"]
     assert sent["message"].images == [b"chart-image"]
@@ -1455,12 +1583,20 @@ async def test_send_history_chart_uses_markdown_image_for_qq(monkeypatch: pytest
     record: dict[str, object] = {}
 
     class FakeMessage:
+        def __init__(self) -> None:
+            self.rows: list[list[str]] = []
+
         def style(self, text: str, _kind: str) -> "FakeMessage":
             record["text"] = text
             return self
 
+        def keyboard(self, *buttons: object, **_kwargs: object) -> "FakeMessage":
+            self.rows.append([button.text for button in buttons])  # type: ignore[attr-defined]
+            return self
+
         async def send(self, **_kwargs: object) -> None:
             record["sent"] = True
+            record["rows"] = self.rows
 
     async def fake_create_image_markdown(_chart: bytes, _bot: object) -> str:
         return "![日 K](qqbot-media://example)"
@@ -1468,12 +1604,54 @@ async def test_send_history_chart_uses_markdown_image_for_qq(monkeypatch: pytest
     monkeypatch.setattr(trade_main, "QQBot", FakeQQBot)
     monkeypatch.setattr(trade_main, "create_image_markdown", fake_create_image_markdown)
     monkeypatch.setattr(trade_main, "UniMessage", FakeMessage)
+    monkeypatch.setattr(trade_main.lang, "text", AsyncMock(return_value="按钮"))
     finished = AsyncMock()
     monkeypatch.setattr(trade_main.trade, "finish", finished)
 
-    await trade_main.send_history_chart(FakeQQBot(), MagicMock(), "日 K 说明", b"chart")
+    await trade_main.send_history_chart(FakeQQBot(), MagicMock(), "10001", "日 K 说明", b"chart")
 
     assert record["text"] == "日 K 说明\n\n![日 K](qqbot-media://example)"
+    # 键盘 2 行：盈亏排行、五分钟 K 线各占一行
+    assert record["rows"] == [["/trade rank"], ["/trade"]]
+    assert record["sent"] is True
+    finished.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_send_history_chart_keeps_keyboard_when_image_upload_fails(monkeypatch: pytest.MonkeyPatch):
+    """图床上传失败时仍然发带键盘的说明文本，用户不至于没法切到别的界面"""
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    class FakeQQBot:
+        pass
+
+    record: dict[str, object] = {}
+
+    class FakeMessage:
+        def style(self, text: str, _kind: str) -> "FakeMessage":
+            record["text"] = text
+            return self
+
+        def keyboard(self, *buttons: object, **_kwargs: object) -> "FakeMessage":
+            record["buttons"] = len(buttons)
+            return self
+
+        async def send(self, **_kwargs: object) -> None:
+            record["sent"] = True
+
+    async def broken_create_image_markdown(_chart: bytes, _bot: object) -> str:
+        raise RuntimeError("media upload failed")
+
+    monkeypatch.setattr(trade_main, "QQBot", FakeQQBot)
+    monkeypatch.setattr(trade_main, "create_image_markdown", broken_create_image_markdown)
+    monkeypatch.setattr(trade_main, "UniMessage", FakeMessage)
+    monkeypatch.setattr(trade_main.lang, "text", AsyncMock(return_value="按钮"))
+    finished = AsyncMock()
+    monkeypatch.setattr(trade_main.trade, "finish", finished)
+
+    await trade_main.send_history_chart(FakeQQBot(), MagicMock(), "10001", "日 K 说明", b"chart")
+
+    assert record["text"] == "日 K 说明"
     assert record["sent"] is True
     finished.assert_awaited()
 
@@ -1485,7 +1663,7 @@ async def test_send_history_chart_falls_back_to_caption(monkeypatch: pytest.Monk
     finished = AsyncMock()
     monkeypatch.setattr(trade_main.trade, "finish", finished)
 
-    await trade_main.send_history_chart(MagicMock(), MagicMock(), "暂无日 K 数据", None)
+    await trade_main.send_history_chart(MagicMock(), MagicMock(), "10001", "暂无日 K 数据", None)
 
     finished.assert_awaited_once_with("暂无日 K 数据")
 
@@ -1522,16 +1700,19 @@ async def test_send_rank_image_uses_markdown_for_qq(monkeypatch: pytest.MonkeyPa
     async def fake_create_image_markdown(_image: bytes, _bot: object) -> str:
         return "![收益排行](qqbot-media://rank)"
 
-    async def fake_send_trade_text_with_keyboard(_bot: object, _event: object, _user_id: str, text: str) -> None:
+    async def fake_send_trade_keyboard(_bot: object, _event: object, text: str, rows: list) -> None:
         sent["text"] = text
+        sent["rows"] = [[button.text for button in row] for row in rows]  # type: ignore[assignment]
 
     monkeypatch.setattr(trade_main, "QQBot", FakeQQBot)
     monkeypatch.setattr(trade_main, "create_image_markdown", fake_create_image_markdown)
-    monkeypatch.setattr(trade_main, "send_trade_text_with_keyboard", fake_send_trade_text_with_keyboard)
+    monkeypatch.setattr(trade_main, "send_trade_keyboard", fake_send_trade_keyboard)
 
     await trade_main.send_rank_image(FakeQQBot(), MagicMock(), "rank-user", [], b"rank-image")
 
     assert sent["text"] == "![收益排行](qqbot-media://rank)"
+    # 收益排行榜键盘 1 行：「查看行情」回到交易面板
+    assert sent["rows"] == [["/trade"]]
 
 
 @pytest.mark.asyncio
@@ -1541,22 +1722,30 @@ async def test_send_panel_appends_chart_image_markdown_for_qq(monkeypatch: pytes
     class FakeQQBot:
         pass
 
-    sent: dict[str, str] = {}
+    sent: dict[str, object] = {}
 
     async def fake_create_image_markdown(_chart: bytes, _bot: object) -> str:
         return "![K 线](qqbot-media://example)"
 
-    async def fake_send_trade_text_with_keyboard(_bot: object, _event: object, _user_id: str, text: str) -> None:
+    async def fake_send_trade_keyboard(_bot: object, _event: object, text: str, rows: list) -> None:
         sent["text"] = text
+        sent["rows"] = [[button.text for button in row] for row in rows]
 
     monkeypatch.setattr(trade_main, "QQBot", FakeQQBot)
     monkeypatch.setattr(trade_main, "create_image_markdown", fake_create_image_markdown)
-    monkeypatch.setattr(trade_main, "send_trade_text_with_keyboard", fake_send_trade_text_with_keyboard)
+    monkeypatch.setattr(trade_main, "send_trade_keyboard", fake_send_trade_keyboard)
+    monkeypatch.setattr(trade_main.lang, "text", AsyncMock(return_value="按钮"))
 
     await trade_main.send_panel(FakeQQBot(), MagicMock(), "panel-user", make_panel_data(), b"chart")
 
     assert sent["text"].startswith("## 📈 Moonlark 证券交易所")
     assert sent["text"].endswith("![K 线](qqbot-media://example)")
+    # 交易面板键盘 3 行：买入 / 卖出 / 行情导航
+    assert sent["rows"] == [
+        ["/trade buy ", "/trade buy all"],
+        ["/trade sell ", "/trade sell all"],
+        ["/trade", "/trade history", "/trade rank"],
+    ]
 
 
 def test_panel_change_uses_previous_close_when_gap_down():
@@ -1634,6 +1823,257 @@ def test_chart_reference_outside_visible_range_skips_label(monkeypatch: pytest.M
     assert len(labels) == 1
 
 
+def test_build_trade_web_url() -> None:
+    from nonebot_plugin_trade.__main__ import build_trade_web_url
+
+    assert (
+        build_trade_web_url("https://moonlark.itcdt.top/#/trade", "abc+1/2=3")
+        == "https://moonlark.itcdt.top/#/trade?code=abc%2B1%2F2%3D3"
+    )
+    assert (
+        build_trade_web_url("https://moonlark.itcdt.top/#/trade?foo=bar", "xyz")
+        == "https://moonlark.itcdt.top/#/trade?foo=bar&code=xyz"
+    )
+    assert build_trade_web_url("https://moonlark.itcdt.top/trade", "xyz") == "https://moonlark.itcdt.top/trade?code=xyz"
+
+
+@pytest.mark.asyncio
+async def test_trade_keyboard_appends_open_web_link_when_web_url_provided() -> None:
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    with (
+        patch.object(trade_main.lang, "text", new=AsyncMock(return_value="打开网页")),
+        patch.object(trade_main, "get_command_prefix", return_value="/"),
+    ):
+        rows = await trade_main.build_trade_keyboard(
+            "10001",
+            web_url="https://moonlark.itcdt.top/#/trade?code=abc",
+        )
+
+    assert len(rows) == 4
+    assert len(rows[3]) == 1
+    assert rows[3][0].flag == "link"
+    assert rows[3][0].label == "打开网页"
+    assert rows[3][0].url == "https://moonlark.itcdt.top/#/trade?code=abc"
+
+
+@pytest.mark.asyncio
+async def test_handle_trade_main_only_generates_one_click_code_in_private_chat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    class _DummySessionCtx:
+        async def __aenter__(self) -> "_DummySessionCtx":
+            return self
+
+        async def __aexit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
+            return None
+
+        async def commit(self) -> None:
+            return None
+
+    state = make_state()
+    holding = make_holding()
+    create_code = AsyncMock(return_value="one-time-code")
+    send_panel_mock = AsyncMock()
+
+    monkeypatch.setattr(trade_main, "get_session", lambda: _DummySessionCtx())
+    monkeypatch.setattr(trade_main, "ensure_market", AsyncMock(return_value=state))
+    monkeypatch.setattr(trade_main, "get_holding", AsyncMock(return_value=holding))
+    monkeypatch.setattr(trade_main, "load_recent_candles", AsyncMock(return_value=[]))
+    monkeypatch.setattr(trade_main, "render_chart", AsyncMock(return_value=None))
+    monkeypatch.setattr(trade_main, "create_one_click_code", create_code)
+    monkeypatch.setattr(trade_main, "send_panel", send_panel_mock)
+    monkeypatch.setattr(trade_main.config, "trade_web_url", "https://moonlark.itcdt.top/#/trade")
+
+    await trade_main.handle_trade_main(MagicMock(), MagicMock(), user_id="10001", is_private=True)
+    create_code.assert_awaited_once()
+    assert send_panel_mock.await_args.kwargs["web_url"] == "https://moonlark.itcdt.top/#/trade?code=one-time-code"
+
+    create_code.reset_mock()
+    send_panel_mock.reset_mock()
+
+    await trade_main.handle_trade_main(MagicMock(), MagicMock(), user_id="10001", is_private=False)
+    create_code.assert_not_awaited()
+    assert send_panel_mock.await_args.kwargs["web_url"] is None
+
+
+@pytest.mark.asyncio
+async def test_send_panel_includes_web_link_for_non_qq_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_trade import __main__ as trade_main
+
+    sent: dict[str, _FakeHistoryMessage] = {}
+
+    class RecordingUniMessage(_FakeHistoryMessage):
+        async def send(self, **_kwargs: object) -> None:
+            sent["message"] = self
+
+    monkeypatch.setattr(trade_main, "md_to_pic", AsyncMock(return_value=b"panel-image"))
+    monkeypatch.setattr(trade_main, "UniMessage", RecordingUniMessage)
+    monkeypatch.setattr(trade_main.trade, "finish", AsyncMock())
+
+    await trade_main.send_panel(
+        MagicMock(),
+        MagicMock(),
+        "panel-user",
+        make_panel_data(),
+        b"chart-image",
+        web_url="https://moonlark.itcdt.top/#/trade?code=abc",
+    )
+
+    assert sent["message"].images == [b"panel-image", b"chart-image"]
+    assert sent["message"].texts == ["\n网页版交易：https://moonlark.itcdt.top/#/trade?code=abc"]
+
+
+class _FakeWebSession(FakeSession):
+    async def __aenter__(self) -> "_FakeWebSession":
+        return self
+
+    async def __aexit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
+        return None
+
+    async def commit(self) -> None:
+        return None
+
+
+class _FakeWebUser(FakeUser):
+    def __init__(
+        self,
+        vimcoin: float = 0.0,
+        *,
+        registered: bool = True,
+        down: bool = False,
+        nickname: str = "Player",
+    ) -> None:
+        super().__init__(vimcoin)
+        self._registered = registered
+        self._down = down
+        self._nickname = nickname
+
+    def is_registered(self) -> bool:
+        return self._registered
+
+    async def is_down(self) -> bool:
+        return self._down
+
+    def get_nickname(self) -> str:
+        return self._nickname
+
+
+@pytest.mark.asyncio
+async def test_web_market_endpoint_hides_float_shares_and_skips_unregistered_holding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nonebot_plugin_trade import web as trade_web
+    from nonebot_plugin_trade.models import Candle
+
+    session = _FakeWebSession()
+    state = make_state(price=10.5, day_open=0.0, prev_close=0.0, day=None)
+    session.add(state)
+    session.add(Candle(day=TRADE_DAY, slot=0, open=10.0, high=10.6, low=9.9, close=10.5, volume=42))
+
+    get_holding_spy = AsyncMock(side_effect=AssertionError("未登录或未注册用户不应创建持仓行"))
+    monkeypatch.setattr(trade_web, "get_session", lambda: session)
+    monkeypatch.setattr(trade_web, "now_local", lambda: datetime(2026, 11, 19, 10, 0))
+    monkeypatch.setattr(trade_web, "ensure_market", AsyncMock(return_value=state))
+    monkeypatch.setattr(trade_web, "get_holding", get_holding_spy)
+
+    anon = await trade_web.get_trade_market(timeframe="5m", limit=None, user_id="-1")
+    assert anon["timeframe"] == "5m"
+    assert anon["account"] is None
+    assert anon["market"]["symbol"] == "MOOK"
+    assert "float_shares" not in anon["market"]
+    assert anon["market"]["day"] is None
+    assert anon["market"]["day_open"] == pytest.approx(10.5)
+    assert anon["market"]["prev_close"] == pytest.approx(10.5)
+    assert len(anon["candles"]) == 1
+    assert anon["candles"][0]["label"] == "11-19 08:00"
+    assert anon["candles"][0]["slot"] == 0
+    get_holding_spy.assert_not_awaited()
+
+    guest = _FakeWebUser(100.0, registered=False)
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=guest))
+    guest_res = await trade_web.get_trade_market(timeframe="1d", limit=10, user_id="guest-1")
+    assert guest_res["account"] is None
+    assert guest_res["candles"][0]["slot"] is None
+    assert guest_res["candles"][0]["label"] == "2026-11-19"
+    get_holding_spy.assert_not_awaited()
+
+    registered = _FakeWebUser(1250.0, registered=True, nickname="小满")
+    holding = make_holding(user_id="10001", shares=200, frozen_shares=100, cost_basis=2000.0, daily_bought=100)
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=registered))
+    monkeypatch.setattr(trade_web, "get_holding", AsyncMock(return_value=holding))
+
+    auth_res = await trade_web.get_trade_market(timeframe="5m", limit=None, user_id="10001")
+    assert auth_res["account"] is not None
+    assert auth_res["account"]["nickname"] == "小满"
+    assert auth_res["account"]["balance"] == pytest.approx(1250.0)
+    assert auth_res["account"]["sellable"] == 100
+    assert auth_res["account"]["frozen"] == 100
+    assert auth_res["account"]["average_cost"] == pytest.approx(10.0)
+    assert auth_res["account"]["profit"] == pytest.approx(100.0)
+    assert auth_res["account"]["profit_rate"] == pytest.approx(5.0)
+    assert auth_res["account"]["daily_buy_remaining"] == 900
+    assert auth_res["account"]["daily_sell_remaining"] == 1000
+
+
+@pytest.mark.asyncio
+async def test_web_buy_and_sell_endpoints_execute_and_handle_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    from nonebot_plugin_trade import web as trade_web
+
+    session = _FakeWebSession()
+    state = make_state(price=10.0, float_shares=100000)
+    holding = make_holding(user_id="10001", shares=0, frozen_shares=0, cost_basis=0.0)
+    session.add(state)
+    session.add(holding)
+
+    monkeypatch.setattr(trade_web, "get_session", lambda: session)
+    monkeypatch.setattr(trade_web, "now_local", lambda: datetime(2026, 11, 19, 10, 0))
+    monkeypatch.setattr(trade_web, "ensure_market", AsyncMock(return_value=state))
+
+    active_user = _FakeWebUser(2000.0, registered=True, down=False)
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=active_user))
+
+    buy_res = await trade_web.post_trade_buy(trade_web.TradeOrderRequest(amount="100"), user_id="10001")
+    assert buy_res["success"] is True
+    assert buy_res["side"] == "buy"
+    assert buy_res["shares"] == 100
+    assert buy_res["amount"] == pytest.approx(1010.0)
+    assert "买入成功：100 股" in buy_res["message"]
+
+    with pytest.raises(HTTPException) as sell_err:
+        await trade_web.post_trade_sell(trade_web.TradeOrderRequest(amount="10"), user_id="10001")
+    assert sell_err.value.status_code == 400
+
+    holding.frozen_shares = 0
+    sell_res = await trade_web.post_trade_sell(trade_web.TradeOrderRequest(amount="10"), user_id="10001")
+    assert sell_res["success"] is True
+    assert sell_res["side"] == "sell"
+    assert sell_res["shares"] == 10
+    assert "卖出成功：10 股" in sell_res["message"]
+
+    with pytest.raises(HTTPException) as blank_err:
+        await trade_web.post_trade_buy(trade_web.TradeOrderRequest(amount="   "), user_id="10001")
+    assert blank_err.value.status_code == 400
+
+    downed_user = _FakeWebUser(2000.0, registered=True, down=True)
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=downed_user))
+    with pytest.raises(HTTPException) as down_err:
+        await trade_web.post_trade_buy(trade_web.TradeOrderRequest(amount="10"), user_id="10001")
+    assert down_err.value.status_code == 403
+
+    unregistered_user = _FakeWebUser(2000.0, registered=False, down=False)
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=unregistered_user))
+    with pytest.raises(HTTPException) as unreg_err:
+        await trade_web.post_trade_sell(trade_web.TradeOrderRequest(amount="10"), user_id="10001")
+    assert unreg_err.value.status_code == 403
+
+
 @pytest.mark.asyncio
 async def test_cap_note_formats_named_shares(monkeypatch: pytest.MonkeyPatch):
     """note_* 文案用命名占位符 {shares}：cap_note 必须按关键字传参，否则 KeyError 会让整条指令无响应"""
@@ -1662,6 +2102,7 @@ async def test_cap_note_formats_named_shares(monkeypatch: pytest.MonkeyPatch):
             shares_after=10,
             frozen_after=10,
             sellable_after=0,
+            average_cost_after=10.0,
             daily_bought=10,
             daily_sold=0,
             balance_after=899.0,
