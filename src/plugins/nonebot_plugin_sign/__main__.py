@@ -557,7 +557,7 @@ class SignHandler:
             Button(
                 "enter",
                 await lang.text("button.invite", self.user_id),
-                text=f"{config.command_start[0]}sign",
+                text=f"{get_command_prefix()}sign",
             ),
         ]
         if self._setu_image_id:
@@ -566,14 +566,14 @@ class SignHandler:
                 Button(
                     "enter",
                     await lang.text("button.setu_original", self.user_id),
-                    text=f"{config.command_start[0]}setu-g {self._setu_image_id}",
+                    text=f"{get_command_prefix()}setu-g {self._setu_image_id}",
                 ),
             )
         buttons.append(
             Button(
                 "enter",
                 await lang.text("button.jrrp", self.user_id),
-                text=f"{config.command_start[0]}jrrp",
+                text=f"{get_command_prefix()}jrrp",
             ),
         )
         if await get_unread_email_count(self.user_id) > 0:
@@ -581,7 +581,7 @@ class SignHandler:
                 Button(
                     "enter",
                     await lang.text("button.email", self.user_id),
-                    text=f"{config.command_start[0]}email",
+                    text=f"{get_command_prefix()}email",
                 ),
             )
         if await has_new_update(self.user_id):
