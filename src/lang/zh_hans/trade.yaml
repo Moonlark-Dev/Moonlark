@@ -56,6 +56,7 @@ panel:
   trading: "- 买入 **{daily_bought}/{daily_limit}** 股 · 卖出 **{daily_sold}/{daily_limit}** 股"
   hint: "发送 {__prefix__}trade buy 买入、{__prefix__}trade sell 卖出（详见 {__prefix__}help trade）。"
   hint_closed: "休市期间无法交易，开市后可继续操作（详见 {__prefix__}help trade）。"
+  web_link: "网页版交易：{url}"
 buy:
   success: |
     买入成功！
@@ -131,3 +132,7 @@ button:
   rank: 盈亏排行
   chart_5m: 五分钟K线
   market: 查看行情
+  open_web: 打开网页
+web:
+  buy_success: "买入成功：{shares} 股，成交价 {price} VimCoin，支出 {amount} VimCoin"
+  sell_success: "卖出成功：{shares} 股，成交价 {price} VimCoin，到账 {amount} VimCoin"

@@ -1,16 +1,23 @@
 import asyncio
 import time
 
-from fastapi import Request
+from fastapi import HTTPException, Request, status
 from nonebot import get_app
+from pydantic import BaseModel, Field
 
 from ..config import config
 from ..models import LoginRequest
+from ..one_click import consume_one_click_code
 from ..rate_limit import rate_limit
 from ..session import InvalidSessionError, authenticate, create_session, get_rotated_session_id
-from ..types import LoginPendingResponse, LoginResponse
+from ..types import LoginPendingResponse, LoginResponse, OneClickLoginResponse
 
 PENDING_CHECK_INTERVAL = 1
+
+
+class OneClickLoginRequest(BaseModel):
+    code: str
+    retention_days: int = Field(default=config.session_retention_days, ge=1, le=config.session_max_lifetime_days)
 
 
 @get_app().post("/api/login")
@@ -24,6 +31,23 @@ async def _(
         "session_id": session_id,
         "activate_code": activate_code,
         "effective_time": config.unused_session_remove_delay,
+        "command_prefix": config.command_start[0],
+    }
+
+
+@get_app().post("/api/login/code")
+async def login_with_one_click_code(
+    request: Request,
+    data: OneClickLoginRequest,
+    _: None = rate_limit(config.login_rate_limit_times, config.login_rate_limit_window_seconds),
+) -> OneClickLoginResponse:
+    user_id = await consume_one_click_code(data.code)
+    if user_id is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="登录验证码无效或已过期")
+    session_id, _ = await create_session(user_id, request, data.retention_days, activated=True)
+    return {
+        "session_id": session_id,
+        "user_id": user_id,
         "command_prefix": config.command_start[0],
     }
 
