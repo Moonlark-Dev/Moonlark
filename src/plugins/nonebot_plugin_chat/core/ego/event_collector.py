@@ -259,7 +259,7 @@ class EventCollector:
                         date=today,
                         content=content,
                         block_id=block_id,
-                    )
+                    ),
                 )
                 await db_session.commit()
 
@@ -270,7 +270,10 @@ class EventCollector:
             return
 
     async def get_session_events(
-        self, session_id: str, start_date: Optional[str] = None, since: Optional[datetime] = None
+        self,
+        session_id: str,
+        start_date: Optional[str] = None,
+        since: Optional[datetime] = None,
     ) -> list[SessionEvent]:
         """获取指定会话的事件，范围为 start_date（默认前一天）0:00 至今天
 

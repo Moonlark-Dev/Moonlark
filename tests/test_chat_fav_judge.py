@@ -228,7 +228,12 @@ async def test_judge_user_behavior_blocks_low_confidence_repeat(monkeypatch: pyt
     )
 
     text, changed = await processor_module.MessageProcessor.judge_user_behavior(
-        processor, "小明", 1, "表现友善", "今天天气真好啊我们出去玩玩吧", 0.3
+        processor,
+        "小明",
+        1,
+        "表现友善",
+        "今天天气真好啊我们出去玩玩吧",
+        0.3,
     )
 
     assert changed is False
@@ -259,7 +264,12 @@ async def test_judge_user_behavior_records_successful_change(monkeypatch: pytest
     user.set_config_key = AsyncMock(side_effect=AssertionError("不应再写 chat_fav_judge_cache"))
 
     text, changed = await processor_module.MessageProcessor.judge_user_behavior(
-        processor, "小明", 2, "表现友善", "今天天气真好啊我们出去玩玩吧", 0.9
+        processor,
+        "小明",
+        2,
+        "表现友善",
+        "今天天气真好啊我们出去玩玩吧",
+        0.9,
     )
 
     assert changed is True
@@ -322,7 +332,9 @@ async def test_favor_judge_record_roundtrip() -> None:
         )
         # 另一个用户的记录互不影响
         other_user = await fav_judge.get_favor_judge_state(
-            "u2", fav_judge.build_message_fingerprint("今天天气真好啊我们出去玩玩吧"), base + timedelta(hours=2)
+            "u2",
+            fav_judge.build_message_fingerprint("今天天气真好啊我们出去玩玩吧"),
+            base + timedelta(hours=2),
         )
 
     await engine.dispose()

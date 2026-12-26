@@ -92,7 +92,7 @@ class QuickMathSession:
         self.total_answered += 1
         if result == ReplyType.TIMEOUT or result == ReplyType.WRONG:
             return await self.on_wrong_answer()
-        elif result == ReplyType.SKIP and self.available_skip_count > self.skipped_question:
+        if result == ReplyType.SKIP and self.available_skip_count > self.skipped_question:
             await self.on_skip(question, send_time)
         elif result == ReplyType.RIGHT:
             await self.on_right_answer(question, send_time)
@@ -110,7 +110,8 @@ class QuickMathSession:
 
     @overload
     async def get_question(
-        self, override_time_limitation: Optional[float] = False
+        self,
+        override_time_limitation: Optional[float] = False,
     ) -> tuple[UniMessage, QuestionData]: ...
 
     async def get_question(self, **kwargs) -> tuple[UniMessage, QuestionData]:
@@ -191,7 +192,11 @@ class QuickMathSession:
 
     async def update_achievement(self) -> None:
         await update_achievements_status(
-            self.user_id, self.passed, self.point, self.passed / self.total_answered, self.skipped_question
+            self.user_id,
+            self.passed,
+            self.point,
+            self.passed / self.total_answered,
+            self.skipped_question,
         )
 
     async def send_result(self) -> NoReturn:
@@ -255,7 +260,12 @@ class QuickMathSession:
 
 class QuickMathZenSession(QuickMathSession):
     def __init__(
-        self, user_id: str, difficulty: int, bot: Bot, qq_user_id: Optional[str] = None, event: Optional[Event] = None
+        self,
+        user_id: str,
+        difficulty: int,
+        bot: Bot,
+        qq_user_id: Optional[str] = None,
+        event: Optional[Event] = None,
     ) -> None:
         super().__init__(user_id, bot, qq_user_id, event)
         self.set_level_mode("lock")

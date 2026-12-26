@@ -1,5 +1,5 @@
 from typing import Optional
-from typing_extensions import NotRequired, TypedDict
+from typing_extensions import NotRequired
 from typing_extensions import TypedDict as TypedDictExtension
 
 

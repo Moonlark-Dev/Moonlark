@@ -21,12 +21,22 @@ require("nonebot_plugin_render")
 
 from nonebot_plugin_localstore import get_data_file
 
-from . import models  # noqa: F401 - 确保 ORM 模型被注册
-from .utils.chat import fetch_message, fetch_json, MessageFetcher, strip_json_codeblock
-from .utils.message import generate_message, get_message, get_messages, get_message_text
+from . import models  # ruff: ignore[unused-import] - 确保 ORM 模型被注册
+from .utils.chat import (
+    fetch_message as fetch_message,
+    fetch_json as fetch_json,
+    MessageFetcher as MessageFetcher,
+    strip_json_codeblock as strip_json_codeblock,
+)
+from .utils.message import (
+    generate_message as generate_message,
+    get_message as get_message,
+    get_messages as get_messages,
+    get_message_text as get_message_text,
+)
 from .commands import model as _  # noqa: F401
-from .commands import token_usage as _  # noqa: F401
-from .utils.functions import create_function_list
+from .commands import token_usage as _  # ruff: ignore[unused-import]
+from .utils.functions import create_function_list as create_function_list
 
 driver = get_driver()
 
@@ -49,7 +59,7 @@ async def migrate_json_to_db() -> None:
     try:
         from .utils.model_config import set_default_model, set_model_for_identify
 
-        with open(old_config_file, "r", encoding="utf-8") as f:
+        with Path(old_config_file).open("r", encoding="utf-8") as f:
             data = json.load(f)
 
         # 迁移默认模型

@@ -20,7 +20,7 @@ async def test_command_ranking_template_uses_command_prefix() -> None:
                     "count": 3,
                     "user_count": 2,
                     "user_detail": "2 人使用",
-                }
+                },
             ],
             "stats": {"total_count": 3, "cmd_count": 1, "user_count": 2},
             "text": {

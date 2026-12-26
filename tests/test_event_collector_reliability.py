@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest.mock import AsyncMock, patch
-
-if TYPE_CHECKING:
-    from nonebot_plugin_chat.core.ego.event_collector import EventCollector
 
 
 def test_collection_interval_matches_block_limit() -> None:

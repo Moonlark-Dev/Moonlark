@@ -10,7 +10,8 @@ async def test_consumable_items_registered() -> None:
     from nonebot_plugin_items.items.moonlark.milk import Milk
     from nonebot_plugin_items.items.moonlark.rotten_egg import RottenEgg
 
-    assert isinstance(Milk, type) and issubclass(Milk, ConsumableItem)
+    assert isinstance(Milk, type)
+    assert issubclass(Milk, ConsumableItem)
     assert issubclass(Cake, ConsumableItem)
     assert not issubclass(RottenEgg, ConsumableItem)
 
@@ -116,7 +117,8 @@ async def test_buff_registry_is_negative() -> None:
     from nonebot_plugin_buff.registry import get_buff_definition
 
     definition = get_buff_definition(BAD_LUCK.id)
-    assert definition is not None and definition.is_negative is True
+    assert definition is not None
+    assert definition.is_negative is True
 
 
 @pytest.mark.asyncio
@@ -129,7 +131,8 @@ async def test_detach_random_negative_buff() -> None:
 
     await attach_buff("negative-user", BAD_LUCK_BUFF_ID, layers=3)
     attachment = await detach_random_negative_buff("negative-user")
-    assert attachment is not None and attachment.buff_id == BAD_LUCK_BUFF_ID
+    assert attachment is not None
+    assert attachment.buff_id == BAD_LUCK_BUFF_ID
     # 多层只移除一层
     assert await get_buff_layers("negative-user", BAD_LUCK_BUFF_ID) == 2
 

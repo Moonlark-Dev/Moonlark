@@ -81,7 +81,11 @@ class MoonlarkMain:
             return "获取备忘录失败。"
 
     async def handle_mention(
-        self, chat_context: list, session_name: str = "", nickname: str = "", session_id: str = ""
+        self,
+        chat_context: list,
+        session_name: str = "",
+        nickname: str = "",
+        session_id: str = "",
     ) -> bool:
         if not self.state["sleep_mode"]:
             return False
@@ -315,7 +319,10 @@ class MoonlarkMain:
                 logger.info("[MoonlarkMain] 博客 Decider 决定跳过本次博客")
                 return
             self._blog_content = await self.blog_writer.writter(
-                decision, events_text, plan_text, current_time=last_event_time
+                decision,
+                events_text,
+                plan_text,
+                current_time=last_event_time,
             )
         except Exception as e:
             logger.exception(f"[MoonlarkMain] 博客生成失败: {e}")

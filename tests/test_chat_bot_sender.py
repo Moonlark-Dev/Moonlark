@@ -191,7 +191,9 @@ async def test_human_message_still_triggers_by_probability() -> None:
 
 @pytest.mark.parametrize(("last_message_is_bot", "expect_reply"), [(True, False), (False, True)])
 async def test_cold_group_ignores_bot_last_message(
-    monkeypatch: pytest.MonkeyPatch, last_message_is_bot: bool, expect_reply: bool
+    monkeypatch: pytest.MonkeyPatch,
+    last_message_is_bot: bool,
+    expect_reply: bool,
 ) -> None:
     import importlib
 
@@ -212,7 +214,7 @@ async def test_cold_group_ignores_bot_last_message(
             "to_me": False,
             "triggered_reply": False,
             "is_bot": last_message_is_bot,
-        }
+        },
     ]
     processor = SimpleNamespace(
         blocked=False,

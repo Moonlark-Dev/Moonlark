@@ -21,12 +21,11 @@ def get_current_time_segment_name() -> Literal["morning", "afternoon", "night", 
     current_hour = datetime.now().hour
     if 5 <= current_hour < 12:
         return "morning"
-    elif 12 <= current_hour < 18:
+    if 12 <= current_hour < 18:
         return "afternoon"
-    elif 18 <= current_hour < 24 or current_hour <= 2:
+    if 18 <= current_hour < 24 or current_hour <= 2:
         return "night"
-    else:
-        return "midnight"
+    return "midnight"
 
 
 GreetingKey = Literal["morning", "afternoon", "night"]
@@ -83,22 +82,21 @@ async def _(event: Event, user_id: str = get_user_id(), session_id: str = get_gr
         at_data["greetings"]["updated_day"] = day
     time_segment_name = get_current_time_segment_name()
     if time_segment_name != "midnight":
-        at_data["greetings"][cast(GreetingCountKey, f"{time_segment_name}_count")] += 1
+        at_data["greetings"][cast("GreetingCountKey", f"{time_segment_name}_count")] += 1
     at_data["count"] += 1
     if fav <= 0.007:
         await lang.send("at.unregistered", user_id)
     elif time_segment_name == "midnight":
         await lang.send("at.special.midnight", user_id)
-    elif (
-        random.random() <= 0.05
-        or at_data["greetings"][cast(GreetingCountKey, f"{time_segment_name}_count")] == 20
-        and not at_data["greetings"][cast(GreetingKey, time_segment_name)]
+    elif random.random() <= 0.05 or (
+        at_data["greetings"][cast("GreetingCountKey", f"{time_segment_name}_count")] == 20
+        and not at_data["greetings"][cast("GreetingKey", time_segment_name)]
     ):
         await lang.send(f"at.special.{time_segment_name}", user_id)
-        if not at_data["greetings"][cast(GreetingKey, time_segment_name)]:
-            at_data["greetings"][cast(GreetingKey, time_segment_name)] = True
+        if not at_data["greetings"][cast("GreetingKey", time_segment_name)]:
+            at_data["greetings"][cast("GreetingKey", time_segment_name)] = True
             await user.add_fav(AT_GREETING_FAV)
-    elif at_data["greetings"][cast(GreetingCountKey, f"{time_segment_name}_count")] >= 20 and random.random() <= 0.05:
+    elif at_data["greetings"][cast("GreetingCountKey", f"{time_segment_name}_count")] >= 20 and random.random() <= 0.05:
         await lang.send("at.busy", user_id)
     else:
         await lang.send("at.normal", user_id)

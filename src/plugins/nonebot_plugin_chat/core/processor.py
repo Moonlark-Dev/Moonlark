@@ -278,7 +278,7 @@ class MessageProcessor:
         await user.add_fav(decision.delta)
         logger.info(
             f"AI judged user {user_id} ({nickname}): {score} ({reason}), delta={decision.delta}, "
-            f"confidence={confidence:.2f}, similar_count={decision.similar_count}"
+            f"confidence={confidence:.2f}, similar_count={decision.similar_count}",
         )
         asyncio.create_task(self.send_judge_response(score, reason, user_id))
         return await self.session.text("judge.success", nickname, reason), True
@@ -773,7 +773,9 @@ class MessageProcessor:
         result = await self.session.text("message.deleted")
         if refund:
             result += await self.session.text(
-                "message.delete_refunded", round(refund, 2), round(self.token_bucket.get(), 2)
+                "message.delete_refunded",
+                round(refund, 2),
+                round(self.token_bucket.get(), 2),
             )
         return result
 
@@ -1101,7 +1103,9 @@ class MessageProcessor:
         return content
 
     async def process_messages(
-        self, msg_dict: CachedMessage, trigger_mode: Literal["none", "probability", "all"]
+        self,
+        msg_dict: CachedMessage,
+        trigger_mode: Literal["none", "probability", "all"],
     ) -> None:
         async with get_session() as session:
             r = await session.get(ChatGroup, {"group_id": self.session.session_id})
@@ -1560,7 +1564,9 @@ class MessageProcessor:
             self._pending_note_cycle_scheduled = False
 
     async def run_pending_note_cycle(
-        self, push_result: bool = True, force_generate: bool = False
+        self,
+        push_result: bool = True,
+        force_generate: bool = False,
     ) -> Optional[list[dict[str, Any]]]:
         """生成待定笔记（若有新消息）并立即跑一轮记忆整理
 

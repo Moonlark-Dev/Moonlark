@@ -518,8 +518,8 @@ class ChatContext:
         async with get_session() as db_session:
             max_index = await db_session.scalar(
                 select(func.max(ChatContextMessage.context_index)).where(
-                    ChatContextMessage.session_id == self.session_id
-                )
+                    ChatContextMessage.session_id == self.session_id,
+                ),
             )
         if max_index is None:
             self.context_index = 0
@@ -539,7 +539,7 @@ class ChatContext:
             return
 
         logger.info(
-            f"[ChatContext:{self.session_id}] 已恢复 context {self.context_index}，共 {len(self._messages)} 条消息"
+            f"[ChatContext:{self.session_id}] 已恢复 context {self.context_index}，共 {len(self._messages)} 条消息",
         )
         # 最新 block 已经提交过事件总结时，新消息属于下一个 block
         if await self._block_has_event(self._block_id):
@@ -580,7 +580,7 @@ class ChatContext:
                     ChatContextMessage.session_id == self.session_id,
                     ChatContextMessage.context_index == context_index,
                 )
-                .order_by(ChatContextMessage.index)
+                .order_by(ChatContextMessage.index),
             )
             return list(result)
 
@@ -590,7 +590,7 @@ class ChatContext:
                 select(SessionEvent.id).where(
                     SessionEvent.session_id == self.session_id,
                     SessionEvent.block_id == block_id,
-                )
+                ),
             )
         return row is not None
 
@@ -649,7 +649,7 @@ class ChatContext:
                 system_prompt,
                 block_id=PREAMBLE_BLOCK_ID,
                 timestamp=datetime.now(),
-            )
+            ),
         )
         await self._commit(
             ContextMessage(
@@ -661,7 +661,7 @@ class ChatContext:
                 sub_type="meta",
                 timestamp=datetime.now(),
                 content=await self._generate_meta_content(),
-            )
+            ),
         )
         await self.save()
         logger.info(f"[ChatContext:{self.session_id}] 已创建新的上下文 {self.context_index}")
@@ -700,7 +700,7 @@ class ChatContext:
                 data=data,
                 display_only=display_only,
                 trigger_type=trigger_type if sub_type != "meta" else "none",
-            )
+            ),
         )
 
     async def push_assistant_message(
@@ -725,7 +725,7 @@ class ChatContext:
                 data=data,
                 display_only=display_only,
                 tool_calls=tool_calls,
-            )
+            ),
         )
 
     async def push_tool_message(
@@ -746,7 +746,7 @@ class ChatContext:
                 timestamp=timestamp or datetime.now(),
                 content=_normalize(content),
                 tool_call_id=tool_call_id,
-            )
+            ),
         )
 
     async def _push(self, message: ContextMessage) -> ContextMessage:
@@ -883,7 +883,10 @@ class ChatContext:
         first_index = min((message.index for message in self._messages), default=0)
         system_prompt = await self.session.processor.generate_system_prompt()
         system_message = ContextMessage.from_openai(
-            self.session_id, system_prompt, block_id=PREAMBLE_BLOCK_ID, timestamp=datetime.now()
+            self.session_id,
+            system_prompt,
+            block_id=PREAMBLE_BLOCK_ID,
+            timestamp=datetime.now(),
         )
         meta_message = ContextMessage(
             session_id=self.session_id,
@@ -1021,7 +1024,7 @@ class ChatContext:
                             ChatContextMessage.session_id == self.session_id,
                             ChatContextMessage.context_index == message.context_index,
                             ChatContextMessage.index == message.index,
-                        )
+                        ),
                     )
                 await db_session.commit()
         except Exception as e:
@@ -1112,7 +1115,9 @@ class ChatContext:
             self._request_event_collection()
 
     async def absorb_messages(
-        self, messages: Sequence[OpenAIMessage], request_id: Optional[str] = None
+        self,
+        messages: Sequence[OpenAIMessage],
+        request_id: Optional[str] = None,
     ) -> list[ContextMessage]:
         """把 message queue 的完整消息列表提交给 chat context 解析
 
@@ -1131,7 +1136,7 @@ class ChatContext:
         if position < len(known):
             logger.warning(
                 f"[ChatContext:{self.session_id}] message queue 的消息列表与上下文不一致"
-                f"（第 {position} 条起），按新消息追加"
+                f"（第 {position} 条起），按新消息追加",
             )
 
         added: list[ContextMessage] = []
@@ -1221,7 +1226,7 @@ class ChatContext:
                     SessionEvent.session_id == self.session_id,
                     SessionEvent.block_id == block_id,
                 )
-                .order_by(SessionEvent.created_at)
+                .order_by(SessionEvent.created_at),
             )
             events = list(result)
         return "\n".join(format_event_content(event.content) for event in events)
@@ -1259,7 +1264,7 @@ class ChatContext:
             if message.block_id != PREAMBLE_BLOCK_ID and block_id <= message.block_id
         ]
         logger.info(
-            f"[ChatContext:{self.session_id}] 滑动窗口清理：删除 block {block_id} 及此前的 {len(removed)} 条消息"
+            f"[ChatContext:{self.session_id}] 滑动窗口清理：删除 block {block_id} 及此前的 {len(removed)} 条消息",
         )
         await self._delete_messages(removed)
         # 被删掉的可能是当前 block 的消息（事件总结尚未生成），需要同步游标
