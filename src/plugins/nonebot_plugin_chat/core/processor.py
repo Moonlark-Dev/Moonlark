@@ -12,9 +12,8 @@ from nonebot.adapters.qq import Bot as QQBot
 from nonebot.exception import ActionFailed
 from nonebot.log import logger
 from nonebot.typing import T_State
-from nonebot_plugin_alconna import Button, Target, UniMessage
+from nonebot_plugin_alconna import Target, UniMessage
 from nonebot_plugin_larkuser import get_user
-from nonebot_plugin_larkutils import escape_markdown
 from nonebot_plugin_larkutils.subaccount import get_main_account
 from nonebot_plugin_openai import generate_message, get_message, get_message_text
 from nonebot_plugin_openai.types import Message as OpenAIMessage
@@ -44,6 +43,7 @@ from ..utils.image_format import try_build_image_part
 from ..utils.message import MessageParser, generate_message_string
 from ..utils.note_manager import get_context_notes
 from ..utils.provider import get_model_provider, get_sliding_window_idle_seconds
+from ..utils.qq_suggest import build_suggest_prompt, send_c2c_message
 from ..utils.simhash import build_message_fingerprint
 from ..utils.status_manager import get_status_manager
 from ..utils.sticker_manager import get_sticker_manager
@@ -88,7 +88,7 @@ class MessageProcessor:
         self.meme_tools = MemeTools(self.session)
         # 私聊备选回复：发送缓存与备选回复生成
         self.gal_mode = GalModeManager(self)
-        # 私聊流式发送：主模型流式请求与 QQ 官方流式消息分片（与 gal_mode 互斥）
+        # 私聊流式发送：主模型流式请求与 QQ 官方流式消息分片
         self.stream_mode = StreamModeManager(self)
         # 群聊回复增强：发送前按 Chat 提示词与最近对话重写一次消息
         self.enhancer = ReplyEnhancer(self)
@@ -678,6 +678,8 @@ class MessageProcessor:
             # 撤回时没有 Token 可退（退还量为 0），但仍然允许撤回。
             self._remember_sent_message(streamed_message_id, 0.0)
             self._record_reply_timing(reply_message_id)
+            # 流式发送不经过发送缓存，这里把正文记给 gal-mode 用于生成本轮备选回复
+            self.gal_mode.record_streamed_message(message_content)
             return await self.session.text(
                 "message.sent_streamed",
                 streamed_message_id,
@@ -691,7 +693,7 @@ class MessageProcessor:
             reply_message_id = None
         if self.gal_mode.should_buffer():
             # 开启备选回复后，消息先进入发送缓存：当前消息留下，把上一条挤出去的消息发出。
-            # 缓存里最后一条会在本轮结束时以 markdown（附带备选回复按钮）的形式发出。
+            # 缓存里最后一条会在本轮结束时连同备选回复（QQ 自动建议）一起发出。
             flushed = await self.gal_mode.enqueue(message_content, reply_message_id, token_cost)
             if flushed is not None:
                 await self._deliver_message(flushed.content, flushed.reply_message_id, flushed.token_cost)
@@ -863,20 +865,16 @@ class MessageProcessor:
         return False
 
     async def deliver_buffered_message(self, message: BufferedMessage, suggestions: list[str]) -> None:
-        """发出缓存中的最后一条消息（附带备选回复按钮）
-
-        以 markdown + 按钮发送失败时退回普通消息，避免消息因为平台差异而丢失。
-        """
+        """发出缓存中的最后一条消息（QQ 官方私聊附带自动建议）"""
         try:
             await self._deliver_message(
                 message.content,
                 message.reply_message_id,
                 message.token_cost,
-                markdown=True,
                 suggestions=suggestions,
             )
         except Exception as e:
-            logger.exception(f"以 markdown 发送缓存消息失败，回退为普通消息: {e}")
+            logger.exception(f"发送缓存消息失败，回退为普通消息: {e}")
             await self._deliver_message(message.content, None, message.token_cost)
 
     async def _deliver_message(
@@ -885,31 +883,49 @@ class MessageProcessor:
         reply_message_id: str | None,
         token_cost: int,
         *,
-        markdown: bool = False,
         suggestions: list[str] | None = None,
     ) -> str:
-        """实际发送一条消息并写入上下文，返回平台消息 ID"""
+        """实际发送一条消息并写入上下文，返回平台消息 ID
+
+        QQ 官方机器人私聊会通过 ``suggest_prompt`` 附带自动建议（备选回复）；
+        平台或会话不支持自动建议时退回普通消息。
+        """
         target = self.session.target
         bot = self.session.bot
-        is_qq_bot = isinstance(bot, QQBot)
-        message: UniMessage
-        if markdown and is_qq_bot:
-            # 带按钮的消息在 QQ 官方适配器下必须以 markdown 发送；
-            # 转义消息原文，避免模型输出里的 markdown 字符破坏排版。
-            formatted = await self.session.format_message(message_content)
-            message = UniMessage().style(escape_markdown(formatted.extract_plain_text()), "markdown")
-            if suggestions:
-                # row=1：每条备选回复独占一行，避免长文本按钮挤在同一行
-                message = message.keyboard(
-                    *[Button("enter", self._button_label(reply), text=reply) for reply in suggestions],
-                    row=1,
-                )
-            # markdown 消息不再附带引用：部分平台不接受 msg_type=2 的引用字段
-            reply_message_id = None
-        else:
-            message = await self.session.format_message(message_content)
         if reply_message_id is not None:
             reply_message_id = str(reply_message_id)
+        is_qq_bot = isinstance(bot, QQBot)
+        suggest_prompt = build_suggest_prompt(suggestions or [])
+        if is_qq_bot and suggest_prompt and isinstance(target, Target) and target.private and not target.channel:
+            try:
+                sent_msg_id = await self._send_c2c_with_suggestions(
+                    message_content,
+                    reply_message_id,
+                    suggest_prompt,
+                    target,
+                )
+                return await self._record_delivered_message(
+                    message_content,
+                    reply_message_id,
+                    token_cost,
+                    sent_msg_id,
+                )
+            except ActionFailed as e:
+                if reply_message_id is not None and getattr(e, "code", None) == 40034005:
+                    # 回复消息 msg_id 已过期：去掉 reply 后重试，保留自动建议
+                    return await self._deliver_message(
+                        message_content,
+                        None,
+                        token_cost,
+                        suggestions=suggestions,
+                    )
+                logger.warning(f"发送带自动建议的消息失败，回退为普通消息: {e}")
+            except Exception as e:
+                logger.warning(f"发送带自动建议的消息失败，回退为普通消息: {e}")
+            # 已经尝试过自动建议且失败，后面的普通发送不要再重试自动建议
+            suggestions = None
+        message = await self.session.format_message(message_content)
+        if reply_message_id is not None:
             message = message.reply(reply_message_id)
         # QQ 官方机器人适配器特殊处理：设置 msg_seq 防止消息去重
         # 见 https://github.com/AstrBotDevs/AstrBot/issues/4382
@@ -917,15 +933,6 @@ class MessageProcessor:
             target.extra["qq.reply_seq"] = random.randint(1, 1000000)
         try:
             receipt = await message.send(target=target, bot=bot)
-            # 扣除 token
-            token_refund = 0.0
-            if token_cost > 0:
-                token_before = self.token_bucket.get()
-                self.token_bucket.consume(token_cost)
-                # 记下实际扣掉的量：Token 池有下限，名义花费可能并没有全部扣到
-                token_refund = token_before - self.token_bucket.get()
-            self.session.last_activate = datetime.now()
-            self.consecutive_message_count += 1
         except ActionFailed as e:
             # 回复消息 msg_id 已过期等错误：去掉 reply 后重试
             # 注意：code 仅 QQ 适配器提供，其他适配器没有该字段
@@ -934,13 +941,9 @@ class MessageProcessor:
                     message_content,
                     None,
                     token_cost,
-                    markdown=markdown,
                     suggestions=suggestions,
                 )
             raise
-        # 记录回应用时（使用 reply_message_id 查找对应的原消息）
-        self._record_reply_timing(reply_message_id)
-
         # 兼容处理：msg_ids[0] 可能是 dict 或 pydantic model
         msg_first = receipt.msg_ids[0]
         if isinstance(msg_first, dict):
@@ -949,13 +952,69 @@ class MessageProcessor:
         else:
             message_id = getattr(msg_first, "id", "")
             sent_msg_id = getattr(msg_first, "id", None)
+        return await self._record_delivered_message(
+            message_content,
+            reply_message_id,
+            token_cost,
+            sent_msg_id or message_id or "",
+        )
 
+    async def _send_c2c_with_suggestions(
+        self,
+        message_content: str,
+        reply_message_id: str | None,
+        suggest_prompt: list[dict[str, str]],
+        target: Target,
+    ) -> str:
+        """通过 QQ 官方「发送单聊消息」接口发送带自动建议的文本消息"""
+        formatted = await self.session.format_message(message_content)
+        content = formatted.extract_plain_text()
+        if not content:
+            raise ValueError("消息正文为空，无法附带自动建议")
+        if "qq.reply_seq" not in target.extra:
+            target.extra["qq.reply_seq"] = random.randint(1, 1000000)
+        reply_seq = target.extra.get("qq.reply_seq")
+        if isinstance(reply_seq, int):
+            # 与适配器的消息序号一致：每条消息发送前递增，避免相同的 msg_id 被判重
+            reply_seq += 1
+            target.extra["qq.reply_seq"] = reply_seq
+        else:
+            reply_seq = None
+        data = await send_c2c_message(
+            self.session.bot,
+            str(target.id),
+            content,
+            suggest_prompt=suggest_prompt,
+            msg_id=str(target.source) if target.source else None,
+            msg_seq=reply_seq,
+            message_reference=str(reply_message_id) if reply_message_id is not None else None,
+        )
+        message_id = data.get("id")
+        return str(message_id) if message_id else ""
+
+    async def _record_delivered_message(
+        self,
+        message_content: str,
+        reply_message_id: str | None,
+        token_cost: int,
+        message_id: str,
+    ) -> str:
+        """发送成功后的计费、计时与上下文记录，返回平台消息 ID"""
+        token_refund = 0.0
+        if token_cost > 0:
+            token_before = self.token_bucket.get()
+            self.token_bucket.consume(token_cost)
+            # 记下实际扣掉的量：Token 池有下限，名义花费可能并没有全部扣到
+            token_refund = token_before - self.token_bucket.get()
+        self.session.last_activate = datetime.now()
+        self.consecutive_message_count += 1
+        # 记录回应用时（使用 reply_message_id 查找对应的原消息）
+        self._record_reply_timing(reply_message_id)
         # 记录 Moonlark 自己发送的消息到缓存（只用于展示，模型自己的输出由工具调用表示）
         await self._record_sent_message(message_content, message_id or "")
         # 记住这条消息实际花了多少 Token，delete_message 撤回时原样退还
         self._remember_sent_message(message_id or "", token_refund)
-
-        return sent_msg_id or ""
+        return message_id or ""
 
     def _remember_sent_message(self, message_id: str, refund: float) -> None:
         """记录一条已发送消息的 Token 退还量（消息 ID 为空时忽略）"""
@@ -988,11 +1047,6 @@ class MessageProcessor:
             data=serialize_cached_message(self_msg),
         )
         await self.session.on_cache_posted()
-
-    @staticmethod
-    def _button_label(reply: str) -> str:
-        """按钮展示文本（QQ 键盘按钮的 label 长度有限）"""
-        return reply if len(reply) <= 20 else f"{reply[:19]}…"
 
     def _record_reply_timing(self, reply_message_id: str | None = None) -> None:
         """记录回应用时（从 reply_message_id 对应的消息到发送回复的时间）"""

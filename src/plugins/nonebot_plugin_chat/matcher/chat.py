@@ -561,16 +561,10 @@ class CommandHandler:
             config = PrivateChatConfig(user_id=self.user_id, enabled=True, stream=enabled)
         else:
             config.stream = enabled
-        # 流式发送与私聊备选回复互斥：开启流式发送时关闭备选回复
-        disabled_gal_mode = enabled and config.gal_mode
-        if disabled_gal_mode:
-            config.gal_mode = False
         self.private_config = config
         await self.session.merge(config)
         await self.session.commit()
         logger.info(f"用户 {self.user_id} 的私聊流式发送已{'开启' if enabled else '关闭'}")
-        if disabled_gal_mode:
-            await lang.finish("command.stream.enabled_gal_disabled", self.user_id)
         await lang.finish("command.stream.enabled" if enabled else "command.stream.disabled", self.user_id)
 
     async def _require_group_operator(self) -> None:

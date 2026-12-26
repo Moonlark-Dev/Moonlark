@@ -236,12 +236,14 @@ class MessageQueue:
                 logger.info(f"Reply fetcher ended with status: {status.name}")
             finally:
                 self.processor.important_turn_quota = False
+            stream_suggestions: list[str] = []
             if gal_round and gal_mode is not None:
-                # 本轮结束后才生成备选回复并发出缓存中的最后一条消息
-                await gal_mode.finish_round()
+                # 本轮结束后才生成备选回复；流式发送时交给最后一条流式消息附带
+                stream_suggestions = await gal_mode.finish_round()
             if stream_round and stream_mode is not None:
-                # 收尾尚未结束的流式消息（正常路径下已在 finish_reason 分片收尾）
-                await stream_mode.finish_round()
+                # 收尾尚未结束的流式消息（正常路径下已在 finish_reason 分片收尾；
+                # 开启备选回复时最后一条的结束片在这里携带自动建议）
+                await stream_mode.finish_round(stream_suggestions)
 
         if self.continuous_response and self.processor.session.get_session_type() == "group":
             self.continuous_response = False
