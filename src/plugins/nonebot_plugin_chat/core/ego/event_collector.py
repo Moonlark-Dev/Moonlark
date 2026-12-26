@@ -1,7 +1,7 @@
 """事件收集器
 
 以 chat context 的 block 为单位收集会话事件：一个 block 默认 50 条消息，
-达到上限时自动提交；也可以由代码（planner / 主动私聊决策 / Note 整理）提前触发。
+达到上限时自动提交；也可以由代码（planner / 主动私聊决策）提前触发。
 block 一旦提交就立即冻结，其后的新消息属于下一个 block——因此「第 30 条时提前
 触发」得到的是一个独立 block，不会与前一个 block 混在一起。
 
@@ -268,17 +268,6 @@ class EventCollector:
         except Exception as e:
             logger.warning(f"[EventCollector] 收集失败（block {block_id} 将重试）: {e}")
             return
-
-        # 待定笔记与事件总结共用同一批聊天记录：事件总结成功后立刻为同一个 block 生成，
-        # 不再按消息条数单独触发，避免两者看到的消息范围不一致或重复分析同一段聊天。
-        await self._generate_pending_notes(session, chat_history)
-
-    async def _generate_pending_notes(self, session: "BaseSession", chat_history: str) -> None:
-        """与事件总结一起生成待定笔记，失败不影响已提交的事件"""
-        try:
-            await session.processor.analyze_pending_notes(chat_history)
-        except Exception as e:
-            logger.warning(f"[EventCollector] 会话 {session.session_id} 的待定笔记生成失败: {e}")
 
     async def get_session_events(
         self, session_id: str, start_date: Optional[str] = None, since: Optional[datetime] = None

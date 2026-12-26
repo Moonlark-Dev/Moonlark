@@ -128,13 +128,15 @@ async def reset_session(session_id: str, *, forget_events: bool = False) -> bool
     session = groups.pop(session_id)
     session.processor.enabled = False
     session.processor.pending_notes.clear()
-    session.processor._shown_pending_note_ids.clear()
     if session.processor.loop_task:
         session.processor.loop_task.cancel()
     if session.processor._processing_task:
         session.processor._processing_task.cancel()
     if session.processor.openai_messages.fetcher_task:
         session.processor.openai_messages.fetcher_task.cancel()
+    pending_note_task = getattr(session.processor, "_pending_note_cycle_task_handle", None)
+    if pending_note_task:
+        pending_note_task.cancel()
 
     if forget_events:
         # 必须在生成新上下文之前推进游标：_initialize_context 会用事件摘要生成元数据。
@@ -173,6 +175,21 @@ async def create_private_session(session_key: str, target: Target, bot: Bot) -> 
     if session_key not in groups:
         await _setup_session(session_key, PrivateSession(session_key, bot, target))
     return cast(PrivateSession, groups[session_key])
+
+
+@scheduler.scheduled_job("interval", seconds=15, id="pending_note_trigger")
+async def _check_pending_notes() -> None:
+    """定期检查是否该为会话生成待定笔记并触发记忆整理轮次
+
+    触发条件（见 ``MessageProcessor.is_pending_note_due``）：累计了足够多的新消息，
+    且会话空闲时间达到 provider 滑动窗口触发时间的 90%。每 15 秒检查一次，以便在
+    前缀缓存过期前的 10% 窗口内及时触发。
+    """
+    for session in list(groups.values()):
+        try:
+            await session.processor.maybe_start_pending_note_cycle()
+        except Exception as e:
+            logger.warning(f"[PendingNotes] 检查会话 {session.session_id} 触发条件失败: {e}")
 
 
 @scheduler.scheduled_job("cron", minute="*", id="trigger_group")
@@ -218,6 +235,15 @@ async def review_and_reset_all_sessions(source: str = "DailyReset") -> tuple[int
     reset = 0
     for session_id, session in list(groups.items()):
         reviewed += 1
+        # 每天重置前先处理还没整理的待定笔记：生成待定笔记 → 记忆整理轮次。
+        # 结果事件等上下文重置后再推送，让它落在新一天的上下文里。
+        pending_result = None
+        try:
+            # 每晚定时重置前无条件尝试一次（force_generate）：即使累计消息数没到阈值，
+            # 也要把当天剩下的消息生成待定笔记并整理；没有缓存消息时内部会直接跳过。
+            pending_result = await session.processor.run_pending_note_cycle(push_result=False, force_generate=True)
+        except Exception as e:
+            logger.exception(f"[{source}] 会话 {session_id} 的待定笔记整理失败: {e}")
         try:
             deleted = await review_session_notes(session)
             deleted_total += deleted
@@ -230,6 +256,11 @@ async def review_and_reset_all_sessions(source: str = "DailyReset") -> tuple[int
             await session.processor.openai_messages.reset_context()
             reset += 1
             logger.info(f"[{source}] 已重置会话上下文: {session_id}")
+            if pending_result is not None:
+                try:
+                    await session.processor.post_pending_note_result(pending_result)
+                except Exception as e:
+                    logger.warning(f"[{source}] 推送会话 {session_id} 的记忆整理结果失败: {e}")
         except Exception as e:
             logger.exception(f"[{source}] 重置会话 {session_id} 失败: {e}")
 
