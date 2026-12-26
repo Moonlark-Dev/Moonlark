@@ -6,7 +6,7 @@ from nonebot_plugin_orm import Model
 from pydantic import BaseModel, Field
 from sqlalchemy import Boolean, DateTime, Float, Integer, LargeBinary, String, Text, false, func
 from sqlalchemy.dialects.mysql import MEDIUMBLOB, MEDIUMTEXT
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 # 创建跨数据库兼容的二进制类型：MySQL 使用 MEDIUMBLOB (16MB)，其他数据库使用 LargeBinary
 CompatibleBlob = LargeBinary().with_variant(MEDIUMBLOB(), "mysql")
@@ -26,6 +26,18 @@ class ChatGroup(Model):
     enhance: Mapped[bool] = mapped_column(Boolean(), default=False, server_default=false())
     # 主人是否在本群的 Message Summary 记录中出现过；一旦为 True 不再自动改回 False
     master_present: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # 群管理功能开关（chat admin on|off，默认关闭）与 Moonlark 是否为群管理员。
+    # 仅在群聊且 bot 是群主/管理员时可用；bot 不是管理员时自动关闭 admin_enabled。
+    admin_enabled: Mapped[bool] = mapped_column(Boolean(), default=False, server_default=false())
+    is_admin: Mapped[bool] = mapped_column(Boolean(), default=False, server_default=false())
+    # 群公告缓存功能开关（默认关闭）与经 AI 总结后的群公告缓存
+    announcement_enabled: Mapped[bool] = mapped_column(Boolean(), default=False, server_default=false())
+    announcement_cache: Mapped[Optional[str]] = mapped_column(Text(), nullable=True, default=None)
+    # 兼容更短的属性写法（不新增列，读写同一字段）
+    admin = synonym("admin_enabled")
+    bot_is_admin = synonym("is_admin")
+    announcement = synonym("announcement_enabled")
+    announcement_summary = synonym("announcement_cache")
 
 
 class ActionDecisionResponse(BaseModel):

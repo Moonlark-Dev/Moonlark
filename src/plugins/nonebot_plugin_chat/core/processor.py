@@ -23,6 +23,13 @@ from nonebot_plugin_openai.utils.sanitize import strip_nul
 from nonebot_plugin_orm import get_session
 
 from nonebot_plugin_chat.utils.group import LinkParser
+from nonebot_plugin_chat.utils.group_admin import (
+    get_adapter_group_id,
+    is_group_admin_feature_enabled,
+    mute_group_member,
+    unmute_group_member,
+)
+from nonebot_plugin_chat.utils.group_announcement import get_announcement_meta_text
 from nonebot_plugin_chat.utils.token_bucket import TokenBucket
 
 from ..config import config
@@ -708,12 +715,21 @@ class MessageProcessor:
             + (await self.session.text("message.enhanced", message_content) if enhanced else "")
         )
 
+    async def _is_admin_feature_enabled(self) -> bool:
+        """当前会话的群管理功能是否已开启（群聊 + 开关打开 + Moonlark 是管理员）"""
+        try:
+            if self.session.get_session_type() != "group":
+                return False
+        except Exception:
+            return False
+        return await is_group_admin_feature_enabled(getattr(self.session, "session_id", ""))
+
     async def delete_message(self, message_id: str) -> str:
-        """撤回自己刚刚发出的一条消息，并退还它实际消耗的 Token
+        """撤回自己发出的一条消息，并退还它实际消耗的 Token
 
         说错话时应该撤回重发，而不是再补一条更正：撤回后这条消息既不会留在平台上，
-        也不会留在会话的展示记录里。只能撤回本会话中自己发送的消息（消息 ID 来自
-        ``send_message`` 的返回值）。
+        也不会留在会话的展示记录里。通常只能撤回本会话中自己发送的消息（消息 ID 来自
+        ``send_message`` 的返回值）；群管理功能开启后，也可以撤回本群成员发送的消息。
 
         Args:
             message_id: 要撤回的消息 ID
@@ -724,8 +740,12 @@ class MessageProcessor:
         message_id = str(message_id).strip()
         sent_message = self.openai_messages.context.find_sent_message(message_id)
         refund = self.sent_message_refunds.get(message_id)
+        is_member_message = False
         if sent_message is None and refund is None:
-            return await self.session.text("message.delete_not_found")
+            member_message = self.openai_messages.context.find_member_message(message_id)
+            if member_message is None or not await self._is_admin_feature_enabled():
+                return await self.session.text("message.delete_not_found")
+            is_member_message = True
 
         try:
             deleted = await self._delete_platform_message(message_id)
@@ -734,6 +754,10 @@ class MessageProcessor:
             return await self.session.text("message.delete_error", str(e))
         if not deleted:
             return await self.session.text("message.delete_failed")
+
+        if is_member_message:
+            # 撤回群成员消息不退 Token，也不删除其对话上下文记录
+            return await self.session.text("message.deleted")
 
         self.sent_message_refunds.pop(message_id, None)
         if refund:
@@ -747,6 +771,78 @@ class MessageProcessor:
             )
         return result
 
+    async def _resolve_group_member_id(self, nickname: str) -> tuple[Optional[str], Optional[str]]:
+        """把群友昵称解析成当前适配器的成员 ID；失败时返回错误文案"""
+        nickname = str(nickname or "").strip().lstrip("@")
+        if not nickname:
+            return None, await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        users = await self.session.get_users()
+        member_id = users.get(nickname)
+        if member_id is None and nickname in users.values():
+            member_id = nickname
+        if not member_id:
+            return None, await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        return str(member_id), None
+
+    async def mute_member(self, nickname: str, duration_minutes: int = 10) -> str:
+        """禁言群成员（需要群管理功能已开启）
+
+        Args:
+            nickname: 要禁言的群友昵称
+            duration_minutes: 禁言时长（分钟），默认 10，最长 30 天
+
+        Returns:
+            操作结果
+        """
+        if not await self._is_admin_feature_enabled():
+            return await self.session.text("tools_desc.mute_member.admin_disabled")
+        try:
+            minutes = int(duration_minutes)
+        except (TypeError, ValueError):
+            return await self.session.text("tools_desc.mute_member.invalid_duration")
+        if minutes <= 0:
+            return await self.session.text("tools_desc.mute_member.invalid_duration")
+        minutes = min(minutes, 30 * 24 * 60)
+        member_id, error_text = await self._resolve_group_member_id(nickname)
+        if member_id is None:
+            return error_text or await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        try:
+            await mute_group_member(
+                self.session.bot,
+                get_adapter_group_id(self.session),
+                member_id,
+                minutes * 60,
+            )
+        except Exception as e:
+            logger.exception(f"[Chat] 禁言群成员 {nickname} 失败: {e}")
+            return await self.session.text("tools_desc.mute_member.failed", str(e))
+        return await self.session.text("tools_desc.mute_member.success", nickname, minutes)
+
+    async def unmute_member(self, nickname: str) -> str:
+        """解除群成员禁言（需要群管理功能已开启）
+
+        Args:
+            nickname: 要解除禁言的群友昵称
+
+        Returns:
+            操作结果
+        """
+        if not await self._is_admin_feature_enabled():
+            return await self.session.text("tools_desc.unmute_member.admin_disabled")
+        member_id, error_text = await self._resolve_group_member_id(nickname)
+        if member_id is None:
+            return error_text or await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        try:
+            await unmute_group_member(
+                self.session.bot,
+                get_adapter_group_id(self.session),
+                member_id,
+            )
+        except Exception as e:
+            logger.exception(f"[Chat] 解除群成员 {nickname} 禁言失败: {e}")
+            return await self.session.text("tools_desc.unmute_member.failed", str(e))
+        return await self.session.text("tools_desc.unmute_member.success", nickname)
+
     async def _delete_platform_message(self, message_id: str) -> bool:
         """调用平台接口删除一条消息；当前适配器不支持时返回 ``False``"""
         bot = self.session.bot
@@ -755,7 +851,7 @@ class MessageProcessor:
             return True
         if isinstance(bot, QQBot):
             if self.session.get_session_type() == "group":
-                group_openid = getattr(self.session, "adapter_group_id", None) or self.session.target.id
+                group_openid = get_adapter_group_id(self.session)
                 await bot.delete_group_message(group_openid=str(group_openid), message_id=message_id)
             else:
                 await bot.delete_c2c_message(openid=str(self.session.target.id), message_id=message_id)
@@ -1251,6 +1347,12 @@ class MessageProcessor:
                 group_metadata = await build_group_session_metadata(self.session.session_id)
                 if group_metadata:
                     parts.append("\n".join(group_metadata))
+                try:
+                    announcement_text = await get_announcement_meta_text(self.session.session_id)
+                    if announcement_text:
+                        parts.append(f"群公告摘要：\n{announcement_text}")
+                except Exception as e:
+                    logger.debug(f"读取群公告缓存失败: {e}")
             now = datetime.now()
             parts.append(f"当前日期：{now.strftime('%Y-%m-%d')} {get_weekday_text(now)}")
             # 天气从 LocalStore 缓存读取，每天第一次获取时刷新

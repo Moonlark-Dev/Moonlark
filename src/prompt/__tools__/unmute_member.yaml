@@ -1,0 +1,10 @@
+description: |
+  解除指定群成员的禁言（需要群管理功能已开启，且 Moonlark 是群管理员）。
+
+  当被禁言的群友已经认识到问题、或者禁言是误操作时，用本工具提前解除禁言。
+  如果对方当前没有被禁言，调用平台接口会失败并返回错误信息。
+parameters:
+  - name: nickname
+    description: "要解除禁言的群友昵称（当前会话中显示的昵称，不含 @）。"
+    type: string
+    required: true
