@@ -106,7 +106,7 @@ async def test_undecodable_image_is_replaced_with_failure_placeholder() -> None:
         {
             "role": "user",
             "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,!!!"}}],
-        }
+        },
     ]
     fetcher_session = SimpleNamespace(messages=messages, request_start_index=0)
 

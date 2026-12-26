@@ -172,10 +172,10 @@ async def test_judge_continue_topic_threshold_by_favorability() -> None:
 
     with patch("nonebot_plugin_decision.ask", side_effect=fake_ask):
         low = await pc.judge_continue_topic(
-            _conversation(), nickname="小明", favorability=300, favorability_level="挚友"
+            _conversation(), nickname="小明", favorability=300, favorability_level="挚友",
         )
         high = await pc.judge_continue_topic(
-            _conversation(), nickname="小明", favorability=500, favorability_level="灵魂耦合"
+            _conversation(), nickname="小明", favorability=500, favorability_level="灵魂耦合",
         )
 
     assert low is False  # 300（挚友档）要求 0.65
@@ -189,7 +189,7 @@ async def test_judge_continue_topic_handles_api_failure() -> None:
 
     with patch("nonebot_plugin_decision.ask", AsyncMock(side_effect=RuntimeError("decision down"))):
         result = await pc.judge_continue_topic(
-            _conversation(), nickname="小明", favorability=500, favorability_level="灵魂耦合"
+            _conversation(), nickname="小明", favorability=500, favorability_level="灵魂耦合",
         )
 
     assert result is False
@@ -261,7 +261,7 @@ async def test_try_continue_chat_ignores_user_active_and_sends() -> None:
         ),
         patch.object(controller, "_send_proactive", send),
     ):
-        sent = await controller._try_continue_chat()  # noqa: SLF001
+        sent = await controller._try_continue_chat()  # ruff: ignore[private-member-access]
 
     assert sent is True
     judge.assert_awaited_once()
@@ -293,7 +293,7 @@ async def test_try_continue_chat_respects_proactive_cooldown() -> None:
             judge,
         ),
     ):
-        sent = await controller._try_continue_chat()  # noqa: SLF001
+        sent = await controller._try_continue_chat()  # ruff: ignore[private-member-access]
 
     assert sent is False
     judge.assert_not_awaited()
@@ -324,7 +324,7 @@ async def test_try_continue_chat_skips_when_private_chat_disabled() -> None:
             judge,
         ),
     ):
-        sent = await controller._try_continue_chat()  # noqa: SLF001
+        sent = await controller._try_continue_chat()  # ruff: ignore[private-member-access]
 
     assert sent is False
     judge.assert_not_awaited()
@@ -367,7 +367,7 @@ async def test_check_and_send_skips_continue_when_switch_off() -> None:
     controller = ctrl.ProactiveChatController(moonlark_main=moonlark_main)  # type: ignore[arg-type]
     try_continue = AsyncMock(return_value=True)
     empty_candidates = AsyncMock(
-        return_value=({}, {"favorability": 0, "cooldown": 0, "user_active": 0, "unreplied": 0})
+        return_value=({}, {"favorability": 0, "cooldown": 0, "user_active": 0, "unreplied": 0}),
     )
 
     with (
@@ -400,7 +400,7 @@ async def test_send_proactive_can_ignore_user_active_for_continue_chat() -> None
         patch("nonebot_plugin_chat.core.proactive_chat.send_proactive_private_message", send_mock),
         patch("nonebot.get_bot", return_value="bot-instance"),
     ):
-        result = await controller._send_proactive(decision, candidates, ignore_user_active=True)  # noqa: SLF001
+        result = await controller._send_proactive(decision, candidates, ignore_user_active=True)  # ruff: ignore[private-member-access]
 
     assert result == "已向 小明 发送主动私聊"
     send_mock.assert_awaited_once()

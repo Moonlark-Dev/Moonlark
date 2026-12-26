@@ -185,7 +185,7 @@ async def test_review_and_reset_all_sessions_survives_failures() -> None:
         patch.object(session_module, "groups", sessions),
         patch("nonebot_plugin_chat.utils.note_manager.review_session_notes", AsyncMock(side_effect=fake_review)),
         patch(
-            "nonebot_plugin_chat.core.ego.event_collector.event_collector", SimpleNamespace(flush_pending=AsyncMock())
+            "nonebot_plugin_chat.core.ego.event_collector.event_collector", SimpleNamespace(flush_pending=AsyncMock()),
         ),
     ):
         reviewed, deleted, reset = await session_module.review_and_reset_all_sessions(source="Pytest")

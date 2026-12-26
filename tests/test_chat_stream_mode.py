@@ -103,7 +103,7 @@ def _tool_call_chunk(arguments: str, *, finish: str | None = None) -> Any:
                 index=0,
                 id="call-1",
                 function=SimpleNamespace(name="send_message", arguments=arguments),
-            )
+            ),
         ],
     )
     return SimpleNamespace(choices=[SimpleNamespace(delta=delta, finish_reason=finish)])
@@ -126,7 +126,7 @@ async def test_stream_manager_sends_fragments_and_finalizes(monkeypatch: pytest.
     await manager.handle_stream_chunk(_tool_call_chunk('{"message_content": "你'))
     await manager.handle_stream_chunk(_tool_call_chunk('好"}'))
     await manager.handle_stream_chunk(
-        SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(), finish_reason="tool_calls")])
+        SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(), finish_reason="tool_calls")]),
     )
 
     assert [payload["content_raw"] for payload in payloads] == ["你", "你好", "你好"]
@@ -235,7 +235,7 @@ async def test_stream_manager_loads_stream_and_gal_mode_together(monkeypatch: py
         async def __aenter__(self) -> Any:
             return SimpleNamespace(get=AsyncMock(return_value=config))
 
-        async def __aexit__(self, *args: Any) -> None:
+        async def __aexit__(self, *args: object) -> None:
             return None
 
     monkeypatch.setattr(stream_mode, "get_session", lambda: _FakeDBSession())
@@ -506,17 +506,17 @@ async def test_openai_stream_accumulates_content_and_tool_calls(monkeypatch: pyt
     first_stream = FakeStream(
         [
             SimpleNamespace(
-                choices=[SimpleNamespace(delta=SimpleNamespace(content="你", tool_calls=None), finish_reason=None)]
+                choices=[SimpleNamespace(delta=SimpleNamespace(content="你", tool_calls=None), finish_reason=None)],
             ),
             _tool_call_chunk('{"message_content": "你好"}', finish="tool_calls"),
-        ]
+        ],
     )
     second_stream = FakeStream(
         [
             SimpleNamespace(
-                choices=[SimpleNamespace(delta=SimpleNamespace(content="好", tool_calls=None), finish_reason="stop")]
-            )
-        ]
+                choices=[SimpleNamespace(delta=SimpleNamespace(content="好", tool_calls=None), finish_reason="stop")],
+            ),
+        ],
     )
     streams = iter([first_stream, second_stream])
 

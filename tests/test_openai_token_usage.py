@@ -64,11 +64,11 @@ def test_extract_token_usage_supports_openai_and_deepseek_shapes() -> None:
     assert extract_token_usage(openai_usage) == TokenUsage(prompt_tokens=100, completion_tokens=20, cached_tokens=30)
     # DeepSeek 的 prompt_cache_hit_tokens 是 SDK 模型上的额外字段
     assert extract_token_usage(
-        {"prompt_tokens": 50, "completion_tokens": 5, "prompt_cache_hit_tokens": 20}
+        {"prompt_tokens": 50, "completion_tokens": 5, "prompt_cache_hit_tokens": 20},
     ) == TokenUsage(prompt_tokens=50, completion_tokens=5, cached_tokens=20)
     # 部分兼容网关使用 input/output 字段
     assert extract_token_usage({"input_tokens": 7, "output_tokens": 3}) == TokenUsage(
-        prompt_tokens=7, completion_tokens=3, cached_tokens=0
+        prompt_tokens=7, completion_tokens=3, cached_tokens=0,
     )
     assert extract_token_usage(None) == TokenUsage()
 
@@ -113,10 +113,10 @@ async def test_results_sorted_by_7d_total_tokens(usage_db) -> None:
 
     now = datetime(2026, 12, 26, 12, 0, 0)
     await usage_module.record_token_usage(
-        "Small", "m", {"prompt_tokens": 10, "completion_tokens": 5}, recorded_at=now - timedelta(hours=1)
+        "Small", "m", {"prompt_tokens": 10, "completion_tokens": 5}, recorded_at=now - timedelta(hours=1),
     )
     await usage_module.record_token_usage(
-        "Large", "m", {"prompt_tokens": 100, "completion_tokens": 50}, recorded_at=now - timedelta(hours=2)
+        "Large", "m", {"prompt_tokens": 100, "completion_tokens": 50}, recorded_at=now - timedelta(hours=2),
     )
     result = await usage_module.get_identify_usage(now=now)
     assert [item.identify for item in result] == ["Large", "Small"]
@@ -164,14 +164,15 @@ async def test_markdown_contains_expected_values(monkeypatch: pytest.MonkeyPatch
             identify="Chat",
             last_24h=WindowUsage(requests=3, prompt_tokens=1200, completion_tokens=300, cached_tokens=600),
             last_7d=WindowUsage(requests=10, prompt_tokens=4000, completion_tokens=900, cached_tokens=1000),
-        )
+        ),
     ]
     view = await command.build_usage_view("user", usages)
 
     markdown = "\n".join(command.build_usage_markdown_messages(view))
 
     assert "Token 使用统计" in markdown
-    assert "近 24 小时" in markdown and "近 7 天" in markdown
+    assert "近 24 小时" in markdown
+    assert "近 7 天" in markdown
     assert "| Chat | 3 | 1,200 | 300 | 50.0% |" in markdown
     assert "| Chat | 10 | 4,000 | 900 | 25.0% |" in markdown
     assert "| 合计 | 3 | 1,200 | 300 | 50.0% |" in markdown
@@ -263,7 +264,8 @@ async def test_other_adapter_falls_back_to_text_when_render_fails(monkeypatch: p
 
     await command.send_usage_report(MagicMock(), MagicMock(), "user", view)
 
-    assert sent and sent[0][0] == "text"
+    assert sent
+    assert sent[0][0] == "text"
     assert "| Application 00" in sent[0][1]
 
 

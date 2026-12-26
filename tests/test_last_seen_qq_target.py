@@ -74,7 +74,7 @@ async def test_at_target_is_resolved_to_main_account(last_seen: ModuleType, monk
 
 @pytest.mark.asyncio
 async def test_string_target_is_resolved_to_main_account(
-    last_seen: ModuleType, monkeypatch: pytest.MonkeyPatch
+    last_seen: ModuleType, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """直接输入的用户 ID（如 QQ 号）同样走一次映射，未映射时原样返回"""
     from nonebot_plugin_alconna import Match

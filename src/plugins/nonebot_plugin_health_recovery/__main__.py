@@ -36,7 +36,7 @@ async def _get_candidates(now: datetime, active_threshold: datetime) -> list[tup
         rows = (
             await session.execute(
                 select(UserData.user_id, UserData.health, UserData.downed_at).where(
-                    UserData.register_time.is_not(None)
+                    UserData.register_time.is_not(None),
                 ),
             )
         ).all()

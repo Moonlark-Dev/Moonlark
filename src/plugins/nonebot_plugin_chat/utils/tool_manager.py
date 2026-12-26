@@ -17,7 +17,7 @@
 
 from typing import TYPE_CHECKING, Literal, Optional
 
-from nonebot_plugin_openai.utils.message import generate_message, get_message, get_messages
+from nonebot_plugin_openai.utils.message import get_messages
 from nonebot_plugin_openai.utils.functions import create_function_list
 from nonebot_plugin_openai.utils.image_generation import generate_image
 from nonebot_plugin_openai.utils.chat import fetch_message
@@ -26,8 +26,7 @@ from nonebot.log import logger
 from ..config import config
 from ..enums import MoodEnum
 from ..lang import lang
-from nonebot_plugin_openai.types import AsyncFunction, FunctionParameter, FunctionParameterWithEnum
-from nonebot.adapters.onebot.v11 import Bot as OB11Bot
+from nonebot_plugin_openai.types import AsyncFunction
 from nonebot_plugin_larkutils.jrrp import get_luck_value
 from nonebot_plugin_bag.utils.item import get_bag_items
 from nonebot_plugin_items.base.gift import GiftItem
@@ -253,13 +252,13 @@ class ToolManager:
         return "\n".join(lines)
 
     async def change_sleep_status(
-        self, deal_type: Literal["ready", "delay"], delay_minutes: Optional[int] = None, reason: Optional[str] = None
+        self, deal_type: Literal["ready", "delay"], delay_minutes: Optional[int] = None, reason: Optional[str] = None,
     ) -> str:
         """修改睡觉状态，委托给session处理"""
         if self.processor is None:
             raise RuntimeError("processor is None")
         return await self.processor.session.change_sleep_status(
-            deal_type=deal_type, delay_minutes=delay_minutes, reason=reason
+            deal_type=deal_type, delay_minutes=delay_minutes, reason=reason,
         )
 
     async def apply_unlimited_tokens(self, reason: str, message_count: int) -> str:
@@ -453,7 +452,7 @@ class ToolManager:
         return None
 
     async def push_note(
-        self, text: str, expire_hours: Optional[float] = None, keywords: Optional[str] = None
+        self, text: str, expire_hours: Optional[float] = None, keywords: Optional[str] = None,
     ) -> Optional[str]:
         # Get the note manager for this context
         if self.processor is None:

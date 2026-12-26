@@ -1,7 +1,6 @@
 from nonebot_plugin_orm import get_session
 import json
 
-from nonebot_plugin_items.utils.get import get_item
 
 from ..models import BagOverflow
 from .overflow import get_overflow_item
@@ -70,7 +69,7 @@ async def append_item(user_id: str, item: ItemStack, count: int) -> None:
                 bag_index=bag_index,
                 data=json.dumps(item.data),
                 locked=False,
-            )
+            ),
         )
         await session.commit()
 

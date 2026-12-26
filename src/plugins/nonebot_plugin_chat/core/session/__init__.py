@@ -29,7 +29,7 @@ def get_session_directly(session_id: str) -> BaseSession:
 
 
 async def post_group_event(
-    session_id: str, event_prompt: str, trigger_mode: Literal["none", "probability", "all"]
+    session_id: str, event_prompt: str, trigger_mode: Literal["none", "probability", "all"],
 ) -> bool:
     """
     向指定会话发送事件
@@ -93,14 +93,14 @@ async def get_private_session(session_key: str, target: Target, bot: Bot) -> Pri
     """
     if session_key not in groups:
         await _setup_session(session_key, PrivateSession(session_key, bot, target))
-    return cast(PrivateSession, groups[session_key])
+    return cast("PrivateSession", groups[session_key])
 
 
 async def get_group_session_forced(group_id: str, target: Target, bot: Bot) -> GroupSession:
     """强制获取群会话（如果存在则返回已存在的，否则创建新的）"""
     if group_id not in groups:
         return await create_group_session(group_id, target, bot)
-    return cast(GroupSession, groups[group_id])
+    return cast("GroupSession", groups[group_id])
 
 
 async def group_disable(group_id: str) -> None:
@@ -161,7 +161,7 @@ async def create_group_session(group_id: str, target: Target, bot: Bot) -> Group
     if group_id not in groups:
         lang_name = await get_group_language(group_id)
         await _setup_session(group_id, GroupSession(group_id, bot, target, lang_name=lang_name))
-    return cast(GroupSession, groups[group_id])
+    return cast("GroupSession", groups[group_id])
 
 
 async def create_private_session(session_key: str, target: Target, bot: Bot) -> PrivateSession:
@@ -174,7 +174,7 @@ async def create_private_session(session_key: str, target: Target, bot: Bot) -> 
     """
     if session_key not in groups:
         await _setup_session(session_key, PrivateSession(session_key, bot, target))
-    return cast(PrivateSession, groups[session_key])
+    return cast("PrivateSession", groups[session_key])
 
 
 @scheduler.scheduled_job("interval", seconds=15, id="pending_note_trigger")

@@ -181,7 +181,7 @@ async def test_session_weight_decays_on_use_and_recovers_when_idle(
 
 
 async def test_repeated_high_interest_gives_decreasing_relief(
-    monkeypatch: pytest.MonkeyPatch, fixed_sleep_controller: Any
+    monkeypatch: pytest.MonkeyPatch, fixed_sleep_controller: Any,
 ) -> None:
     """同一会话连续高兴趣回复带来的减免逐轮递减"""
     session = _make_session(monkeypatch, "private", [{"self": False, "user_id": "u1"}], {"u1": 0.3})

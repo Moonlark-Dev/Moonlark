@@ -1,8 +1,5 @@
 import asyncio
-import aiofiles
 from nonebot_plugin_openai.types import TimeoutStrategy
-from nonebot_plugin_openai.types import FunctionParameterDefinition
-from nonebot_plugin_openai.types import MoonlarkFunctionDefinition
 from nonebot_plugin_openai.utils.functions import generate_function_list
 from openai.types.shared.reasoning_effort import ReasoningEffort
 import hashlib
@@ -17,14 +14,13 @@ import inspect
 from openai.types.chat.chat_completion_message_function_tool_call import ChatCompletionMessageFunctionToolCall
 
 import json
-from typing import Generic, Optional, Any, AsyncGenerator, Callable, TypeVar, cast
+from typing import Generic, Optional, Any, AsyncGenerator, Callable, TypeVar
 from nonebot import logger
 import openai
-from openai.types.shared_params import FunctionDefinition
-from openai.types.chat import ChatCompletionToolMessageParam, ChatCompletionFunctionToolParam
+from openai.types.chat import ChatCompletionToolMessageParam
 from pydantic import BaseModel, ValidationError
 
-from ..types import FunctionParameter, FunctionParameterWithEnum, Messages, AsyncFunction, Message as OpenaiMessage
+from ..types import Messages, AsyncFunction, Message as OpenaiMessage
 
 from ..config import config
 from .message import generate_message
@@ -279,7 +275,7 @@ class LLMRequestSession(Generic[T2]):
             elif self.timeout_strategy["strategy"] == "replace":
                 response = self.timeout_strategy["choice"]
         except IndexError:
-            logger.warning(f"请求取得了空回复")
+            logger.warning("请求取得了空回复")
             return
         logger.debug(f"{response=}")
         if response.message.tool_calls == []:

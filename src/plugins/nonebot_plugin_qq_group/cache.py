@@ -363,7 +363,7 @@ async def refresh_group_members(bot: QQBot, group_openid: str) -> list[QQGroupMe
         await _store_members(group_openid, members, synced_at)
         updated = await fill_user_nicknames(members)
         logger.info(
-            f"[qq_group] 已按 lastseen 同步 QQ 群 {group_openid} 的 {len(members)} 名活跃成员（补全 {updated} 个昵称）"
+            f"[qq_group] 已按 lastseen 同步 QQ 群 {group_openid} 的 {len(members)} 名活跃成员（补全 {updated} 个昵称）",
         )
         return members
 

@@ -4,7 +4,7 @@ import re
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
-from typing import Callable, Iterable, Literal, Optional, TypeAlias, overload
+from typing import Callable, Iterable, Literal, Optional, TypeAlias
 
 from nonebot.adapters import Bot, Event
 from nonebot.adapters.onebot.v11.event import PokeNotifyEvent
@@ -47,7 +47,7 @@ def build_anonymous_mention_pattern(suffixes: Iterable[str]) -> re.Pattern[str]:
     alternatives = "|".join(sorted((re.escape(suffix) for suffix in suffixes), key=len, reverse=True))
     return re.compile(
         rf"@?{re.escape(ANONYMOUS_NICKNAME_PREFIX)}(?:{alternatives})(?![0-9A-Za-z])"
-        rf"|@?(?<![0-9A-Za-z-])(?:{alternatives})(?![0-9A-Za-z])"
+        rf"|@?(?<![0-9A-Za-z-])(?:{alternatives})(?![0-9A-Za-z])",
     )
 
 
@@ -334,7 +334,7 @@ class BaseSession(ABC):
         """
         session_type = self.get_session_type()
         base_weight = self.INTEREST_TIREDNESS_BASE_WEIGHT.get(
-            session_type, self.INTEREST_TIREDNESS_BASE_WEIGHT["group"]
+            session_type, self.INTEREST_TIREDNESS_BASE_WEIGHT["group"],
         )
         avg_favorability = await self.get_recent_speaker_average_favorability()
         base_weight *= self._favorability_weight_factor(avg_favorability)
