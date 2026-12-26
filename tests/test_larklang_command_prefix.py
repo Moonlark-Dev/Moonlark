@@ -1,16 +1,15 @@
-"""COMMAND_PREFIX：LarkLang 填充 {__prefix__} 时使用的指令前缀配置。"""
+"""COMMAND_PREFIX：展示用指令前缀（{__prefix__}、markdown 按钮、<qqbot-cmd-input>）的配置与解析。"""
 
 import pytest
 from pydantic import ValidationError
 
 
 def test_prefix_defaults_to_unset() -> None:
-    """未配置 COMMAND_PREFIX 时保持原有行为：使用 COMMAND_START 的第一个前缀"""
+    """未配置 COMMAND_PREFIX 时 command_prefix 为空，由 get_command_prefix() 固定选择前缀"""
     from nonebot_plugin_larklang.config import Config
 
     config = Config(command_start=["/", "#"])
     assert config.command_prefix is None
-    assert (config.command_prefix or config.command_start[0]) == "/"
 
 
 def test_prefix_must_be_in_command_start() -> None:
@@ -40,10 +39,35 @@ def test_only_one_prefix_allowed() -> None:
 
 
 def test_builtin_format_uses_config_prefix() -> None:
-    """builtin_format 中的 __prefix__ 与配置保持一致"""
-    from nonebot_plugin_larklang.__main__ import builtin_format, config
+    """builtin_format 中的 __prefix__ 与 get_command_prefix() 保持一致"""
+    from nonebot_plugin_larklang.__main__ import builtin_format
+    from nonebot_plugin_larkutils.command import get_command_prefix
 
-    assert builtin_format["__prefix__"] == (config.command_prefix or config.command_start[0])
+    assert builtin_format["__prefix__"] == get_command_prefix()
+
+
+def test_get_command_prefix_is_stable_for_multiple_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """COMMAND_START 为多个前缀时固定选择 /，顺序变化不再影响结果"""
+    from nonebot_plugin_larkutils.command import config as command_config
+    from nonebot_plugin_larkutils.command import get_command_prefix
+
+    monkeypatch.setattr(command_config, "command_prefix", None)
+    monkeypatch.setattr(command_config, "command_start", [".", "/", "#"])
+    assert get_command_prefix() == "/"
+
+    # 没有 / 时退化为排序后的第一个，仍然稳定
+    monkeypatch.setattr(command_config, "command_start", [".", "#"])
+    assert get_command_prefix() == "#"
+
+
+def test_get_command_prefix_respects_configured_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """配置了 COMMAND_PREFIX 时原样使用配置值"""
+    from nonebot_plugin_larkutils.command import config as command_config
+    from nonebot_plugin_larkutils.command import get_command_prefix
+
+    monkeypatch.setattr(command_config, "command_start", [".", "/", "#"])
+    monkeypatch.setattr(command_config, "command_prefix", ".")
+    assert get_command_prefix() == "."
 
 
 @pytest.mark.asyncio

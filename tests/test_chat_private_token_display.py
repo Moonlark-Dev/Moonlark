@@ -53,7 +53,6 @@ def _make_processor(session_type: str) -> Any:
     processor.token_bucket = SimpleNamespace(get=lambda: 3.5)
     processor.consecutive_message_count = 1
     processor.pending_notes = {}
-    processor._shown_pending_note_ids = set()  # ruff: ignore[private-member-access]
     processor._deliver_message = AsyncMock(return_value="msg-1")  # ruff: ignore[private-member-access]
     return processor
 

@@ -10,6 +10,8 @@ from ...lang import lang
 class Cake(GiftItem, ConsumableItem):
     """蛋糕：可以送给 Moonlark（每天最多一个，display_fav +3），也可以自己吃掉回满血。"""
 
+    # 合成成本约 280vi（100vi + 5 鸡蛋 + 3 牛奶，另需 24 小时），展示值 +3，
+    # 与「1 展示值 ≈ 100vi」的礼物定价一致；每天限 1 个，避免靠蛋糕刷好感度。
     fav_value: float = 0.003
     daily_gift_limit: int = 1
 

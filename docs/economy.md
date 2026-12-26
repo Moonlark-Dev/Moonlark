@@ -16,6 +16,10 @@ VimCoin（vi）是 Moonlark 唯一的通用货币，由多个插件共同产出�
 小游戏单局奖励不超过 **40vi**，每个玩家每天从小游戏获得的总量不超过 **80vi**，
 避免反复刷简单玩法无限产出。签到、海龟汤、烫手山芋等其它来源保持原有量级。
 
+> 自 2026-12-20 起，签到 VimCoin / 经验公式不再读取好感度（固定使用旧公式的
+> 下限 0.1，即展示值 100），避免「好感度 → 签到收入 → 礼物 → 好感度」的长期
+> 正反馈；细节见 [`docs/favorability.md`](favorability.md)。
+
 ## 生产数据（2026-12-05）
 
 | 指标 | 数值 |
@@ -34,7 +38,7 @@ VimCoin（vi）是 Moonlark 唯一的通用货币，由多个插件共同产出�
 
 | 来源 | 数值 | 入口 |
 | --- | --- | --- |
-| 每日签到 | 期望约 19~82vi/天，随等级、好感度、连续天数上升，15 天封顶 | `nonebot_plugin_sign/__main__.py` 的 `_sign_vim_formula` |
+| 每日签到 | 期望约 19~57vi/天，随等级、连续天数上升（不再随好感度变化），15 天封顶 | `nonebot_plugin_sign/__main__.py` 的 `_sign_vim_formula` |
 | 小游戏 | 单局 ≤40vi，每日 ≤80vi | `nonebot_plugin_minigame_api/session.py` |
 | 海龟汤 | 解出者 +20vi（开局 10vi、每条提示 2vi） | `nonebot_plugin_turtle_soup/config.py` |
 | 文字推理 / 猜有无 | 答对 +3vi | `nonebot_plugin_missing_abbreviations`、`nonebot_plugin_has_or_not` |
