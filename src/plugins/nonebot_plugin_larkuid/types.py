@@ -10,6 +10,12 @@ class LoginResponse(TypedDictExtension):
     command_prefix: str
 
 
+class OneClickLoginResponse(TypedDictExtension):
+    session_id: str
+    user_id: str
+    command_prefix: str
+
+
 class LoginPendingResponse(TypedDictExtension):
     activated: bool
     # 激活时后端会轮换会话 ID（防 fixation），前端需用它替换本地存储的旧 ID

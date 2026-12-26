@@ -3,14 +3,16 @@ from __future__ import annotations
 import asyncio
 from logging import getLogger
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from nonebot.adapters import Bot, Event  # ruff: ignore[typing-only-third-party-import]
 from nonebot.adapters.qq import Bot as QQBot
 from nonebot_plugin_alconna import Alconna, Args, Button, Subcommand, UniMessage, on_alconna
 from nonebot_plugin_htmlrender import md_to_pic
 from nonebot_plugin_larklang import LangHelper
+from nonebot_plugin_larkuid.one_click import create_one_click_code
 from nonebot_plugin_larkuser import get_user, patch_matcher
-from nonebot_plugin_larkutils import create_image_markdown, escape_cmd_input, get_user_id
+from nonebot_plugin_larkutils import create_image_markdown, escape_cmd_input, get_user_id, is_private_message
 from nonebot_plugin_larkutils.command import get_command_prefix
 from nonebot_plugin_orm import get_session
 from nonebot_plugin_sign import is_user_signed
@@ -143,23 +145,23 @@ async def build_history_caption(user_id: str, points: list[DailyCandlePoint]) ->
 async def send_history_chart(
     bot: Bot,
     event: Event,
+    user_id: str,
     caption: str,
     chart: Optional[bytes],
 ) -> None:
-    """发送日 K 线历史：QQ 官方用 markdown 图床，其它适配器直接发图片"""
-    if chart is None:
-        await trade.finish(caption)
-        return
+    """发送日 K 线历史：QQ 官方用 markdown 图床 + 键盘，其它适配器直接发图片"""
     if isinstance(bot, QQBot):
         text = caption
-        try:
-            text = f"{text}\n\n{await create_image_markdown(chart, bot)}"
-        except Exception:
-            logger.exception("上传日 K 线图失败，回退到文本消息")
-            await trade.finish(caption)
-            return
-        await UniMessage().style(text, "markdown").send(target=event, bot=bot)
-        await trade.finish()
+        if chart is not None:
+            try:
+                text = f"{text}\n\n{await create_image_markdown(chart, bot)}"
+            except Exception:
+                logger.exception("上传日 K 线图失败，回退到文本消息")
+                text = caption
+        await send_trade_keyboard(bot, event, text, await build_history_keyboard(user_id))
+        return
+    if chart is None:
+        await trade.finish(caption)
         return
     try:
         await (UniMessage().text(caption) + UniMessage().image(raw=chart)).send(target=event, bot=bot)
@@ -170,38 +172,87 @@ async def send_history_chart(
     await trade.finish()
 
 
-def _keyboard_row(button_count: int) -> int | None:
-    """按钮超过 3 个时分两行，每行最多 3 个，避免 QQ 标签被截断"""
-    return (button_count + 1) // 2 if button_count > 3 else None
+def build_trade_web_url(base_url: str, code: str) -> str:
+    """为前端交易页 URL 附加一次性登录验证码参数。"""
+    encoded = quote(code, safe="")
+    if "#" in base_url:
+        prefix, fragment = base_url.split("#", 1)
+        separator = "&" if "?" in fragment else "?"
+        return f"{prefix}#{fragment}{separator}code={encoded}"
+    separator = "&" if "?" in base_url else "?"
+    return f"{base_url}{separator}code={encoded}"
 
 
-async def build_trade_keyboard(user_id: str) -> list[Button]:
+# QQ 官方适配器把「没有 row 参数的 Keyboard 段」当作一行按钮，所以每行单独 append 一个 Keyboard 段，
+# 而不是把全部按钮塞进一段再用 row 平均分行——两者渲染出来的行分组并不一样。
+# 每行最多 3 个按钮，避免按钮标签被截断。
+async def build_trade_keyboard(user_id: str, web_url: Optional[str] = None) -> list[list[Button]]:
+    """交易面板键盘（3 行；私聊附带网页链接时追加第 4 行）"""
+    prefix = get_command_prefix()
+    rows = [
+        [
+            # 股数由用户自行填写，所以用 input 类型：点击后把 `/trade buy `、`/trade sell ` 预填进输入框，
+            # 用户补上股数（买入还可填 50%、all）再发送；enter 类型会直接发出固定股数，改不了数量。
+            Button("input", await lang.text("button.buy", user_id), text=f"{prefix}trade buy "),
+            Button("enter", await lang.text("button.buy_all", user_id), text=f"{prefix}trade buy all"),
+        ],
+        [
+            Button("input", await lang.text("button.sell", user_id), text=f"{prefix}trade sell "),
+            Button("enter", await lang.text("button.sell_all", user_id), text=f"{prefix}trade sell all"),
+        ],
+        [
+            Button("enter", await lang.text("button.refresh", user_id), text=f"{prefix}trade"),
+            Button("enter", await lang.text("button.daily_kline", user_id), text=f"{prefix}trade history"),
+            Button("enter", await lang.text("button.rank", user_id), text=f"{prefix}trade rank"),
+        ],
+    ]
+    if web_url:
+        rows.append([Button("link", await lang.text("button.open_web", user_id), url=web_url)])
+    return rows
+
+
+async def build_trade_result_keyboard(user_id: str) -> list[list[Button]]:
+    """买入/卖出结果消息的键盘：沿用原来的 5 个按钮（第一行 3 个，第二行 2 个）"""
     prefix = get_command_prefix()
     return [
-        # 股数由用户自行填写，所以用 input 类型：点击后把 `/trade buy `、`/trade sell ` 预填进输入框，
-        # 用户补上股数（买入还可填 50%、all）再发送；enter 类型会直接发出固定股数，改不了数量。
-        Button("input", await lang.text("button.buy", user_id), text=f"{prefix}trade buy "),
-        Button("enter", await lang.text("button.buy_all", user_id), text=f"{prefix}trade buy all"),
-        Button("input", await lang.text("button.sell", user_id), text=f"{prefix}trade sell "),
-        Button("enter", await lang.text("button.sell_all", user_id), text=f"{prefix}trade sell all"),
-        Button("enter", await lang.text("button.refresh", user_id), text=f"{prefix}trade"),
+        [
+            Button("input", await lang.text("button.buy", user_id), text=f"{prefix}trade buy "),
+            Button("enter", await lang.text("button.buy_all", user_id), text=f"{prefix}trade buy all"),
+            Button("input", await lang.text("button.sell", user_id), text=f"{prefix}trade sell "),
+        ],
+        [
+            Button("enter", await lang.text("button.sell_all", user_id), text=f"{prefix}trade sell all"),
+            Button("enter", await lang.text("button.refresh", user_id), text=f"{prefix}trade"),
+        ],
     ]
 
 
-async def send_text_with_buttons(bot: Bot, event: Event, text: str, buttons: list[Button]) -> None:
-    """发送 QQ 官方 markdown 消息并在下方附加按钮"""
-    await (
-        UniMessage()
-        .style(text, "markdown")
-        .keyboard(*buttons, row=_keyboard_row(len(buttons)))
-        .send(target=event, bot=bot)
-    )
+async def build_history_keyboard(user_id: str) -> list[list[Button]]:
+    """日 K 线历史键盘（2 行）：盈亏排行、五分钟 K 线各占一行"""
+    prefix = get_command_prefix()
+    return [
+        [Button("enter", await lang.text("button.rank", user_id), text=f"{prefix}trade rank")],
+        [Button("enter", await lang.text("button.chart_5m", user_id), text=f"{prefix}trade")],
+    ]
+
+
+async def build_rank_keyboard(user_id: str) -> list[list[Button]]:
+    """收益排行榜键盘（1 行）：回到交易面板查看行情"""
+    prefix = get_command_prefix()
+    return [[Button("enter", await lang.text("button.market", user_id), text=f"{prefix}trade")]]
+
+
+async def send_trade_keyboard(bot: Bot, event: Event, text: str, rows: list[list[Button]]) -> None:
+    """发送带键盘的 markdown 消息；``rows`` 的每个元素是一行按钮"""
+    message = UniMessage().style(text, "markdown")
+    for row in rows:
+        message = message.keyboard(*row)
+    await message.send(target=event, bot=bot)
     await trade.finish()
 
 
 async def send_trade_text_with_keyboard(bot: Bot, event: Event, user_id: str, text: str) -> None:
-    buttons = await build_trade_keyboard(user_id)
-    await send_text_with_buttons(bot, event, text, buttons)
+    await send_trade_keyboard(bot, event, text, await build_trade_result_keyboard(user_id))
 
 
 async def send_buy_usage(bot: Bot, event: Event, user_id: str) -> None:
@@ -216,11 +267,11 @@ async def send_buy_usage(bot: Bot, event: Event, user_id: str) -> None:
     prefix = get_command_prefix()
     command = f"{prefix}trade buy"
     text = await lang.text("error.usage_buy_qq", user_id, command=build_cmd_input(f"{command} ", command))
-    await send_text_with_buttons(
+    await send_trade_keyboard(
         bot,
         event,
         text,
-        [Button("enter", await lang.text("button.buy_all", user_id), text=f"{command} all")],
+        [[Button("enter", await lang.text("button.buy_all", user_id), text=f"{command} all")]],
     )
 
 
@@ -242,7 +293,7 @@ async def send_trade_error(bot: Bot, event: Event, user_id: str, error: TradeErr
     if not buttons:
         await trade.finish(text)
         return
-    await send_text_with_buttons(bot, event, text, buttons)
+    await send_trade_keyboard(bot, event, text, [buttons])
 
 
 async def send_plain_panel(
@@ -251,9 +302,12 @@ async def send_plain_panel(
     user_id: str,
     panel: PanelData,
     chart: Optional[bytes],
+    web_url: Optional[str] = None,
 ) -> None:
     """纯文本面板 + K 线图，供面板图片渲染失败时回退"""
     text = await build_panel_text(user_id, panel)
+    if web_url:
+        text = f"{text}\n{await lang.text('panel.web_link', user_id, url=web_url)}"
     if chart is None:
         await trade.finish(text)
         return
@@ -273,6 +327,7 @@ async def send_panel(
     user_id: str,
     panel: PanelData,
     chart: Optional[bytes],
+    web_url: Optional[str] = None,
 ) -> None:
     """发送交易面板：QQ 官方用 markdown + 按钮，其它适配器把面板渲染成图片"""
     markdown = await build_panel_markdown(user_id, panel)
@@ -283,23 +338,25 @@ async def send_panel(
                 text = f"{text}\n\n{await create_image_markdown(chart, bot)}"
             except Exception:
                 logger.exception("发送 K 线图失败，回退到文本消息")
-        await send_trade_text_with_keyboard(bot, event, user_id, text)
+        await send_trade_keyboard(bot, event, text, await build_trade_keyboard(user_id, web_url=web_url))
         return
 
     try:
         panel_image = await md_to_pic(markdown)
     except Exception:
         logger.exception("渲染交易面板失败，回退到文本消息")
-        await send_plain_panel(bot, event, user_id, panel, chart)
+        await send_plain_panel(bot, event, user_id, panel, chart, web_url=web_url)
         return
     message = UniMessage().image(raw=panel_image)
     if chart is not None:
         message = message + UniMessage().image(raw=chart)
+    if web_url:
+        message = message.text(f"\n{await lang.text('panel.web_link', user_id, url=web_url)}")
     try:
         await message.send(target=event, bot=bot)
     except Exception:
         logger.exception("发送交易面板失败，回退到文本消息")
-        await send_plain_panel(bot, event, user_id, panel, chart)
+        await send_plain_panel(bot, event, user_id, panel, chart, web_url=web_url)
         return
     await trade.finish()
 
@@ -313,11 +370,19 @@ async def send_trade_result(bot: Bot, event: Event, user_id: str, key: str, **kw
 
 
 async def cap_note(side: str, user_id: str, result: TradeResult) -> str:
+    # note_* 文案使用命名占位符 {shares}，必须按关键字传参，位置参数会抛 KeyError
     if result.capped_reason == "daily":
-        return await lang.text(f"{side}.note_daily", user_id, result.shares)
+        return await lang.text(f"{side}.note_daily", user_id, shares=result.shares)
     if result.capped_reason == "float":
-        return await lang.text(f"{side}.note_float", user_id, result.shares)
+        return await lang.text(f"{side}.note_float", user_id, shares=result.shares)
     return ""
+
+
+async def holding_cost_line(user_id: str, result: TradeResult) -> str:
+    """买卖结果里的持仓均价行；清仓后没有均价可展示，用占位符代替"""
+    if result.shares_after <= 0:
+        return await lang.text("holding.cost_empty", user_id)
+    return await lang.text("holding.cost", user_id, average_cost=_fmt(result.average_cost_after))
 
 
 def _fmt_money(value: float) -> str:
@@ -380,7 +445,7 @@ async def build_rank_text(user_id: str, entries: list[RankingEntry], nicknames: 
     return "\n".join(blocks)
 
 
-async def send_rank_text(user_id: str, entries: list[RankingEntry]) -> None:
+async def send_rank_text(bot: Bot, event: Event, user_id: str, entries: list[RankingEntry]) -> None:
     """取排行榜所需昵称（只取上榜者与发起者）并发送文本"""
     nicknames: dict[str, str] = {}
     for entry in entries[: max(1, config.trade_rank_size)]:
@@ -388,11 +453,20 @@ async def send_rank_text(user_id: str, entries: list[RankingEntry]) -> None:
     me = next((entry for entry in entries if entry.user_id == user_id), None)
     if me is not None and me.user_id not in nicknames:
         nicknames[me.user_id] = (await get_user(me.user_id)).get_nickname()
-    await trade.finish(await build_rank_text(user_id, entries, nicknames))
+    text = await build_rank_text(user_id, entries, nicknames)
+    if isinstance(bot, QQBot):
+        await send_trade_keyboard(bot, event, text, await build_rank_keyboard(user_id))
+        return
+    await trade.finish(text)
 
 
 @trade.assign("$main")
-async def handle_trade_main(bot: Bot, event: Event, user_id: str = get_user_id()) -> None:
+async def handle_trade_main(
+    bot: Bot,
+    event: Event,
+    user_id: str = get_user_id(),
+    is_private: bool = is_private_message(),
+) -> None:
     now = now_local()
     async with market_lock:
         async with get_session() as session:
@@ -416,7 +490,11 @@ async def handle_trade_main(bot: Bot, event: Event, user_id: str = get_user_id()
             chart_day = state.day
             await session.commit()
     chart = await render_chart(user_id, chart_day, points, reference_price)
-    await send_panel(bot, event, user_id, panel, chart)
+    web_url: Optional[str] = None
+    if is_private and config.trade_web_url.strip():
+        code = await create_one_click_code(user_id, ttl_seconds=max(1, config.trade_web_code_ttl))
+        web_url = build_trade_web_url(config.trade_web_url.strip(), code)
+    await send_panel(bot, event, user_id, panel, chart, web_url=web_url)
 
 
 @trade.assign("history")
@@ -439,11 +517,8 @@ async def handle_trade_history(bot: Bot, event: Event, user_id: str = get_user_i
             ]
             await session.commit()
     caption = await build_history_caption(user_id, points)
-    if not points:
-        await trade.finish(caption)
-        return
-    chart = await render_daily_chart(user_id, points)
-    await send_history_chart(bot, event, caption, chart)
+    chart = await render_daily_chart(user_id, points) if points else None
+    await send_history_chart(bot, event, user_id, caption, chart)
 
 
 async def send_rank_image(
@@ -459,15 +534,15 @@ async def send_rank_image(
             text = await create_image_markdown(image, bot)
         except Exception:
             logger.exception("上传收益排行榜图片失败，回退到文本消息")
-            await send_rank_text(user_id, entries)
+            await send_rank_text(bot, event, user_id, entries)
             return
-        await send_trade_text_with_keyboard(bot, event, user_id, text)
+        await send_trade_keyboard(bot, event, text, await build_rank_keyboard(user_id))
         return
     try:
         await UniMessage().image(raw=image).send(target=event, bot=bot)
     except Exception:
         logger.exception("发送收益排行榜图片失败，回退到文本消息")
-        await send_rank_text(user_id, entries)
+        await send_rank_text(bot, event, user_id, entries)
         return
     await trade.finish()
 
@@ -477,7 +552,7 @@ async def handle_trade_rank(bot: Bot, event: Event, user_id: str = get_user_id()
     entries = await load_ranking_entries()
     image = await render_ranking_image(entries, user_id)
     if image is None:
-        await send_rank_text(user_id, entries)
+        await send_rank_text(bot, event, user_id, entries)
         return
     await send_rank_image(bot, event, user_id, entries, image)
 
@@ -506,6 +581,7 @@ async def handle_trade_buy(bot: Bot, event: Event, amount: str, user_id: str = g
     if result is None:
         return
     note = await cap_note("buy", user_id, result)
+    holding_cost = await holding_cost_line(user_id, result)
     await send_trade_result(
         bot,
         event,
@@ -519,6 +595,7 @@ async def handle_trade_buy(bot: Bot, event: Event, amount: str, user_id: str = g
         shares_after=result.shares_after,
         sellable_after=result.sellable_after,
         frozen_after=result.frozen_after,
+        holding_cost=holding_cost,
         daily_bought=result.daily_bought,
         daily_limit=config.trade_daily_limit,
         balance_after=_fmt(result.balance_after),
@@ -542,6 +619,7 @@ async def handle_trade_sell(bot: Bot, event: Event, amount: str, user_id: str = 
                 await lang.finish(error.key, user_id, *error.format_args)
             await session.commit()
     note = await cap_note("sell", user_id, result)
+    holding_cost = await holding_cost_line(user_id, result)
     await send_trade_result(
         bot,
         event,
@@ -555,6 +633,7 @@ async def handle_trade_sell(bot: Bot, event: Event, amount: str, user_id: str = 
         shares_after=result.shares_after,
         sellable_after=result.sellable_after,
         frozen_after=result.frozen_after,
+        holding_cost=holding_cost,
         daily_sold=result.daily_sold,
         daily_limit=config.trade_daily_limit,
         balance_after=_fmt(result.balance_after),

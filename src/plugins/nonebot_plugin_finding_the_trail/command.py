@@ -40,6 +40,7 @@ from nonebot_plugin_minigame_api import create_minigame_session
 from .config import config
 from .exceptions import Quited, CannotMove
 from .utils.fttmap import FttMap
+from .utils.fttmap.difficulties import get_reward_rate
 from .utils.enums import Directions, Blocks
 from .utils.string import get_command_list_string
 from .utils.answer import AnswerGetter
@@ -133,7 +134,9 @@ async def _(bot: Bot, event: Event, seed: str, user_id: str = get_user_id()) -> 
         else:
             if seed != "-1":
                 points = 5
-            t, points = await session.finish(round(points * (ftt_map.step_length / 5)), 1.6)
+            t, points = await session.finish(
+                round(points * (ftt_map.step_length / 5)), get_reward_rate(ftt_map.difficulty_name)
+            )
             if ftt_map.difficulty_name != "easy":
                 await complete_schedule(user_id, "ftt")
             await tracker.send(await lang.text("ftt.success", user_id, points, map_seed), at_sender=True)

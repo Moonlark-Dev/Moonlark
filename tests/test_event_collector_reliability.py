@@ -211,8 +211,8 @@ def _fake_db() -> AsyncMock:
     return db_cm
 
 
-async def test_pending_notes_generated_within_event_summarization() -> None:
-    """待定笔记与事件总结一起生成，用的是同一个 block 的聊天记录"""
+async def test_event_summarization_no_longer_generates_pending_notes() -> None:
+    """待定笔记不再随事件总结生成：它有自己的触发时机（空闲窗口 90% / 每日重置前）"""
     import importlib
 
     ec_module = importlib.import_module("nonebot_plugin_chat.core.ego.event_collector")
@@ -229,45 +229,4 @@ async def test_pending_notes_generated_within_event_summarization() -> None:
         await collector._collect(session, min_pending=collector.COLLECTION_INTERVAL - 1)
 
     assert context.summarized == [3]
-    analyze_pending_notes.assert_awaited_once_with(context._history)
-
-
-async def test_pending_notes_skipped_when_event_summarization_fails() -> None:
-    """事件总结失败时 block 等待重试，不能先产出待定笔记（否则重试会重复生成）"""
-    import importlib
-
-    ec_module = importlib.import_module("nonebot_plugin_chat.core.ego.event_collector")
-    collector = ec_module.EventCollector()
-    context = _FakeContext(pending=50)
-    analyze_pending_notes = AsyncMock()
-    session = _fake_session(context, pending_notes=analyze_pending_notes)
-
-    with (
-        patch.object(ec_module, "get_message_text", AsyncMock(return_value="身份")),
-        patch.object(ec_module, "fetch_json", AsyncMock(side_effect=RuntimeError("上游炸了"))),
-    ):
-        await collector._collect(session, min_pending=collector.COLLECTION_INTERVAL - 1)
-
     analyze_pending_notes.assert_not_awaited()
-    assert context.unsummarized_blocks == [3]
-
-
-async def test_pending_note_failure_does_not_discard_event_summary() -> None:
-    """待定笔记失败不影响已入库的事件和 block 状态"""
-    import importlib
-
-    ec_module = importlib.import_module("nonebot_plugin_chat.core.ego.event_collector")
-    collector = ec_module.EventCollector()
-    context = _FakeContext(pending=50)
-    analyze_pending_notes = AsyncMock(side_effect=RuntimeError("笔记炸了"))
-    session = _fake_session(context, pending_notes=analyze_pending_notes)
-
-    with (
-        patch.object(ec_module, "get_message_text", AsyncMock(return_value="身份")),
-        patch.object(ec_module, "fetch_json", AsyncMock(return_value={"topics": [], "events": ["事件A"]})),
-        patch.object(ec_module, "get_session", lambda: _fake_db()),
-    ):
-        await collector._collect(session, min_pending=collector.COLLECTION_INTERVAL - 1)
-
-    assert context.summarized == [3]
-    assert context.unsummarized_blocks == []

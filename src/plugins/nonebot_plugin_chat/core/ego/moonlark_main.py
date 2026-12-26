@@ -21,7 +21,7 @@ from ...lang import lang
 from ...models import AgentEvent, DiaryPost, DiaryProcessResponse, PrivateChatSession
 from ...utils.status_manager import get_status_manager
 from .blog_writer import BlogWriter
-from .event_collector import event_collector, format_events_only
+from .event_collector import event_collector, format_events_only, get_event_forget_before
 from .planner import Planner
 from .proactive_chat_ctrl import ProactiveChatController
 from .sleep_controller import SleepController
@@ -256,14 +256,30 @@ class MoonlarkMain:
         """获取会话初始化时需要的上下文"""
         parts = []
 
-        events = await event_collector.get_session_events(session_id)
+        # 用户执行 /chat reset 后，重置前的事件摘要不再注入新上下文；没有游标时不过滤
+        forget_before = await get_event_forget_before(session_id)
+        events = await event_collector.get_session_events(session_id, since=forget_before)
         if events:
             event_texts = []
+            now = datetime.now()
+            today = now.strftime("%Y-%m-%d")
+            yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
             for e in events:
                 # 只取事件 JSON 里的 events，不再把整段 JSON 塞进 meta 消息
                 content = format_events_only(e.content)
-                if content:
-                    event_texts.append(f"[{e.created_at.strftime('%H:%M')}] {content}")
+                if not content:
+                    continue
+                # 事件范围是「前一天 0:00 至今」，只写时分会让模型分不清一件事
+                # 发生在昨天还是今天，因此每条事件都标出所属日期
+                event_date = e.created_at.strftime("%Y-%m-%d")
+                if event_date == today:
+                    date_label = "今天早些时候"
+                elif event_date == yesterday:
+                    date_label = "前一天"
+                else:
+                    # 正常不会出现更早的事件；万一有就直接写日期，不要猜
+                    date_label = event_date
+                event_texts.append(f"[{date_label} {e.created_at.strftime('%H:%M')}] {content}")
             if event_texts:
                 parts.append("## 此前的事件\n" + "\n".join(event_texts))
 
