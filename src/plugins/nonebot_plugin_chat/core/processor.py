@@ -18,10 +18,9 @@ from nonebot_plugin_larkutils import escape_markdown
 from nonebot_plugin_larkutils.subaccount import get_main_account
 from nonebot_plugin_openai import generate_message, get_message, get_message_text
 from nonebot_plugin_openai.types import Message as OpenAIMessage
-from nonebot_plugin_openai.utils.chat import fetch_json, fetch_message
+from nonebot_plugin_openai.utils.chat import fetch_message
 from nonebot_plugin_openai.utils.sanitize import strip_nul
 from nonebot_plugin_orm import get_session
-from pydantic import BaseModel
 
 from nonebot_plugin_chat.utils.group import LinkParser
 from nonebot_plugin_chat.utils.token_bucket import TokenBucket
@@ -51,12 +50,6 @@ from .enhance import ReplyEnhancer
 from .gal_mode import BufferedMessage, GalModeManager
 from .message import MessageQueue
 from .stream_mode import StreamModeManager
-
-
-class UnlimitedTokenReviewResult(BaseModel):
-    approved: bool
-    reason: str
-
 
 if TYPE_CHECKING:
     from nonebot_plugin_chat.core.session.base import BaseSession
@@ -922,26 +915,10 @@ class MessageProcessor:
 
         message_count = max(1, min(message_count, 10))
 
-        recent_messages = await self.session.get_cached_messages_string(length=10, include_self_message=True)
+        from ..utils.decision_judge import review_unlimited_tokens
 
-        system_prompt = await self.session.text(
-            "apply_unlimited_tokens.review_system",
-            self.token_bucket.get(),
-            reason,
-        )
-
-        try:
-            result: UnlimitedTokenReviewResult = await fetch_json(
-                [
-                    generate_message(system_prompt, "system"),
-                    generate_message(recent_messages, "user"),
-                ],
-                UnlimitedTokenReviewResult,
-                identify="Unlimited Token Review",
-                reasoning_effort="low",
-            )
-        except Exception as e:
-            logger.exception(f"Unlimited token review failed: {e}")
+        result = await review_unlimited_tokens(self.session, reason, message_count, self.token_bucket.get())
+        if result is None:
             return await self.session.text("apply_unlimited_tokens.review_error")
 
         if result.approved:
