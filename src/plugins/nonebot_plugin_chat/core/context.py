@@ -452,6 +452,18 @@ class ChatContext:
                 return message
         return None
 
+    def find_member_message(self, message_id: str) -> Optional[ContextMessage]:
+        """按平台消息 ID 找到一条群成员发送的消息（群管理撤回他人消息时使用）"""
+        message_id = str(message_id).strip()
+        if not message_id:
+            return None
+        for message in self._messages:
+            if not isinstance(message.data, dict) or message.data.get("self"):
+                continue
+            if str(message.data.get("message_id") or "").strip() == message_id:
+                return message
+        return None
+
     async def remove_display_message(self, message_id: str) -> bool:
         """删除一条自己发送的展示消息（不进入 LLM 消息列表）"""
         message = self.find_sent_message(message_id)

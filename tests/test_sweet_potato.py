@@ -1,11 +1,12 @@
 """烫手山芋玩法的单元测试。
 
-覆盖：概率档位与奖励表、概率抽取特例、爆炸判定、传递目标解析、
-捂热 / 传递的状态变化，以及 QQ 面板、结算面板和本地化键的构建。
+覆盖：概率档位与奖励表、升温抽取（只升不降 / 高等级捂不动）、泼水判定、
+爆炸判定、传递目标解析、传递 / 捂热 / 泼水的状态变化，以及 QQ 面板、结算面板和本地化键的构建。
 """
 
 from __future__ import annotations
 
+import random
 from pathlib import Path
 from typing import Any
 
@@ -79,7 +80,29 @@ def test_reward_table() -> None:
     assert get_reward(100, "hold") == 30
 
 
-# ---------- 概率抽取 ----------
+def test_cooling_floor_by_band() -> None:
+    """泼水能浇回的最低值是上一档的起点，随档位升高而升高。"""
+    from nonebot_plugin_sweet_potato.logic import calculate_min_probability
+
+    cases = {
+        0: 25,
+        50: 25,
+        51: 25,
+        70: 25,
+        71: 51,
+        89: 51,
+        90: 71,
+        94: 71,
+        95: 90,
+        98: 90,
+        99: 95,
+        100: 95,
+    }
+    for probability, floor in cases.items():
+        assert calculate_min_probability(probability) == floor, probability
+
+
+# ---------- 概率升温 ----------
 
 
 def test_initial_probability_in_range() -> None:
@@ -89,72 +112,62 @@ def test_initial_probability_in_range() -> None:
         assert 30 <= draw_initial_probability() <= 60
 
 
-def test_draw_probability_updates_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_draw_probability_only_goes_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """无论抽到什么都只升不降，且升温幅度落在当前档位的区间内。"""
     from nonebot_plugin_sweet_potato import logic
 
-    calls: list[tuple[int, int]] = []
+    monkeypatch.setattr(logic, "_RNG", random.Random(20261207))
+    for probability in range(logic.MAX_PROBABILITY + 1):
+        _low, high = logic.HEAT_GAIN_RANGE[logic.get_risk_level(probability)]
+        for _ in range(200):
+            new_probability, stalled = logic.draw_probability(probability)
+            gain = new_probability - probability
+            assert 0 <= gain <= high, (probability, new_probability)
+            assert new_probability <= logic.MAX_PROBABILITY
+            if stalled:
+                assert gain == 0
+            elif probability < logic.MAX_PROBABILITY:
+                assert gain > 0
 
-    def fake_randint(lower: int, upper: int) -> int:
-        calls.append((lower, upper))
-        return upper
 
-    monkeypatch.setattr(logic._RNG, "randint", fake_randint)
-    # 100% 落在 imminent 档，档位下界是 98
-    assert logic.draw_probability(60) == (100, 98)
-    assert calls == [(60, 100)]
-
-
-def test_draw_probability_after_pass_uses_risk_floor(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#1537 之后不再有传递后的回落特例，floor 直接取抽中概率所在档位的下界。"""
+def test_draw_probability_caps_at_max(monkeypatch: pytest.MonkeyPatch) -> None:
     from nonebot_plugin_sweet_potato import logic
 
-    calls: list[tuple[int, int]] = []
-
-    def fake_randint(lower: int, upper: int) -> int:
-        calls.append((lower, upper))
-        return 95
-
-    monkeypatch.setattr(logic._RNG, "randint", fake_randint)
-
-    probability, floor = logic.draw_probability(60, after_pass=True)
-    assert probability == 95
-    # 95% 落在 extreme 档（95~98），档位下界是 94
-    assert floor == 94
-    assert calls == [(60, 100)]
+    monkeypatch.setattr(logic._RNG, "random", lambda: 0.99)
+    monkeypatch.setattr(logic._RNG, "randint", lambda _lower, _upper: _upper)
+    assert logic.draw_probability(99) == (100, False)
+    assert logic.draw_probability(100) == (100, False)
 
 
-def test_draw_probability_upper_bound_uses_risk_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stall_chance_grows_with_band(monkeypatch: pytest.MonkeyPatch) -> None:
+    """高危以上才会「捂不动」，且档位越高越容易出现。"""
     from nonebot_plugin_sweet_potato import logic
 
-    monkeypatch.setattr(logic._RNG, "randint", lambda _lower, upper: upper)
+    monkeypatch.setattr(logic, "_RNG", random.Random(7))
+    samples = 4000
+    for level, probability in (
+        ("safe", 40),
+        ("low", 60),
+        ("medium", 80),
+        ("high", 92),
+        ("extreme", 96),
+        ("imminent", 99),
+    ):
+        stalled = sum(1 for _ in range(samples) if logic.draw_probability(probability)[1])
+        assert abs(stalled / samples - logic.STALL_CHANCE[level]) < 0.04, level
 
-    probability, floor = logic.draw_probability(60, after_pass=True)
-    assert probability == 100
-    assert floor == 98
 
-
-def test_draw_probability_high_value_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stall_keeps_probability(monkeypatch: pytest.MonkeyPatch) -> None:
     from nonebot_plugin_sweet_potato import logic
 
-    calls: list[tuple[int, int]] = []
-
-    def fake_randint(lower: int, upper: int) -> int:
-        calls.append((lower, upper))
-        return 90
-
-    monkeypatch.setattr(logic._RNG, "randint", fake_randint)
-
-    probability, floor = logic.draw_probability(60, after_pass=True)
-    assert probability == 90
-    # 90% 落在 high 档（90~94），档位下界是 89
-    assert floor == 89
-    assert calls == [(60, 100)]
+    monkeypatch.setattr(logic._RNG, "random", lambda: 0.0)  # 必定「捂不动」
+    assert logic.draw_probability(97) == (97, True)
 
 
 def test_roll_explosion_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
     from nonebot_plugin_sweet_potato import logic
 
-    # 新逻辑：randint(probability, 100) == 100 时爆炸，返回下界即完全不爆炸
+    # randint(probability, 100) == 100 时爆炸，返回下界即完全不爆炸
     monkeypatch.setattr(logic._RNG, "randint", lambda lower, _upper: lower)
     assert logic.roll_explosion(100) is True
     assert logic.roll_explosion(99) is False
@@ -162,6 +175,32 @@ def test_roll_explosion_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(logic._RNG, "randint", lambda _lower, _upper: 100)
     assert logic.roll_explosion(0) is True
+
+
+# ---------- 泼水 ----------
+
+
+def test_splash_cool_respects_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_sweet_potato import logic
+
+    monkeypatch.setattr(logic._RNG, "random", lambda: 0.0)  # 降温
+    monkeypatch.setattr(logic._RNG, "randint", lambda _lower, upper: upper)  # 取最大降温量
+
+    # 95% 属于极危，最低 90%，降温 12 点后也只能到 90%
+    assert logic.draw_splash(95) == (90, "cool")
+    # 89% 属于中危，最低 51%，降温 12 点后到 77%
+    assert logic.draw_splash(89) == (77, "cool")
+
+
+def test_splash_heat_and_scald(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_sweet_potato import logic
+
+    monkeypatch.setattr(logic._RNG, "randint", lambda _lower, upper: upper)
+    monkeypatch.setattr(logic._RNG, "random", lambda: 0.7)  # 落在 30% 的「更烫」
+    assert logic.draw_splash(96) == (100, "heat")
+
+    monkeypatch.setattr(logic._RNG, "random", lambda: 0.97)  # 落在 5% 的「水爆沸」
+    assert logic.draw_splash(96) == (96, "scald")
 
 
 # ---------- 房间状态 ----------
@@ -177,7 +216,7 @@ def _make_room(players: int = 3) -> Any:
     room.holder = room.players[0]
     room.status = "playing"
     room.probability = 60
-    room.min_probability = 60
+    room.min_probability = 25
     return room
 
 
@@ -201,15 +240,15 @@ def test_hold_then_pass_counts_successful_hold(monkeypatch: pytest.MonkeyPatch) 
     from nonebot_plugin_sweet_potato import room as room_module
 
     room = _make_room()
-    monkeypatch.setattr(room_module, "draw_probability", lambda _minimum, **_kwargs: (80, 80))
+    monkeypatch.setattr(room_module, "draw_probability", lambda _probability: (80, False))
     assert room.hold_potato() is True
     assert room.probability == 80
-    assert room.min_probability == 80
+    assert room.min_probability == 51
     assert room.pending_holds["u1"] == 1
     assert room.rewards["u1"] == 3  # 低危档捂热 3vi
 
     monkeypatch.setattr(room_module, "roll_explosion", lambda _probability: False)
-    monkeypatch.setattr(room_module, "draw_probability", lambda _minimum, **_kwargs: (85, 85))
+    monkeypatch.setattr(room_module, "draw_probability", lambda _probability: (85, False))
     assert room.pass_potato(room.players[1]) is True
     # 捂热后概率升到中危，传递计 2vi
     assert room.rewards["u1"] == 5
@@ -217,6 +256,39 @@ def test_hold_then_pass_counts_successful_hold(monkeypatch: pytest.MonkeyPatch) 
     assert room.total_holds == 1
     assert room.total_passes == 1
     assert room.holder is room.players[1]
+
+
+def test_hold_stalled_keeps_probability(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_sweet_potato import room as room_module
+
+    room = _make_room()
+    room.probability = 96
+    monkeypatch.setattr(room_module, "draw_probability", lambda _probability: (96, True))
+    assert room.hold_potato() is True
+    assert room.probability == 96
+    assert room.last_stalled is True
+    assert room.holds["u1"] == 1
+
+
+def test_hold_explodes_at_100(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_sweet_potato import room as room_module
+
+    room = _make_room()
+    room.probability = 95
+    monkeypatch.setattr(room_module, "draw_probability", lambda _probability: (100, False))
+    assert room.hold_potato() is False
+    assert room.total_holds == 0
+    assert room.rewards == {}
+
+
+def test_hold_at_100_always_explodes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """山芋已经是 100% 时，捂热没有任何回旋余地。"""
+    from nonebot_plugin_sweet_potato import room as room_module
+
+    room = _make_room()
+    room.probability = 100
+    monkeypatch.setattr(room_module, "draw_probability", lambda _probability: (100, True))
+    assert room.hold_potato() is False
 
 
 def test_pass_explosion_keeps_state(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -231,31 +303,62 @@ def test_pass_explosion_keeps_state(monkeypatch: pytest.MonkeyPatch) -> None:
     assert room.rewards == {}
 
 
-def test_hold_explodes_on_100(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.asyncio
+async def test_splash_cools_and_uses_a_charge(monkeypatch: pytest.MonkeyPatch) -> None:
     from nonebot_plugin_sweet_potato import room as room_module
 
     room = _make_room()
     room.probability = 95
-    room.min_probability = 95
-    monkeypatch.setattr(room_module, "draw_probability", lambda _minimum, **_kwargs: (100, 100))
-    assert room.hold_potato() is False
-    assert room.total_holds == 0
-    assert room.rewards == {}
-    assert room.probability == 95
+    monkeypatch.setattr(room_module, "draw_splash", lambda _probability: (90, "cool"))
+
+    assert await room.splash_potato() == "cool"
+    assert room.probability == 90
+    assert room.min_probability == 71
+    assert room.holder is room.players[0]
+    assert room.holder.user_id == room.owner
+    assert room.rewards == {}  # 泼水不计奖
+    assert room.splashes == {"u1": 1}
+    assert room.total_splashes == 1
+    assert room.splash_outcomes == {"cool": 1}
+    assert room.get_splash_left("u1") == room_module.SPLASH_MAX_USES - 1
 
 
-def test_short_circuit_probability_is_used_for_next_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.asyncio
+async def test_splash_exhausted(monkeypatch: pytest.MonkeyPatch) -> None:
     from nonebot_plugin_sweet_potato import room as room_module
 
     room = _make_room()
-    room.min_probability = 60
-    room.probability = 60
-    monkeypatch.setattr(room_module, "roll_explosion", lambda _probability: False)
-    monkeypatch.setattr(room_module, "draw_probability", lambda _minimum, **_kwargs: (55, 60))
-    assert room.pass_potato(room.players[1]) is True
-    assert room.probability == 55
-    # 特例不更新下限
-    assert room.min_probability == 60
+    monkeypatch.setattr(room_module, "draw_splash", lambda _probability: (55, "cool"))
+    for _ in range(room_module.SPLASH_MAX_USES):
+        assert await room.splash_potato() == "cool"
+    assert await room.splash_potato() is None
+    assert room.total_splashes == room_module.SPLASH_MAX_USES
+
+
+@pytest.mark.asyncio
+async def test_splash_scald_damages_holder(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_sweet_potato import room as room_module
+
+    room = _make_room()
+    room.probability = 95
+    damaged: list[float] = []
+
+    class FakeUser:
+        async def damage(self, amount: float) -> bool:
+            damaged.append(amount)
+            return True
+
+    async def fake_get_user(_user_id: str) -> FakeUser:
+        return FakeUser()
+
+    monkeypatch.setattr(room_module, "get_user", fake_get_user)
+    monkeypatch.setattr(room_module, "draw_splash", lambda _probability: (95, "scald"))
+
+    assert await room.splash_potato() == "scald"
+    assert damaged == [room_module.SPLASH_SCALD_DAMAGE]
+    assert room.probability == 95  # 水爆沸不改变山芋温度
+    assert room.scald_damage == {"u1": room_module.SPLASH_SCALD_DAMAGE}
+    assert room.splash_outcomes == {"scald": 1}
 
 
 @pytest.mark.asyncio
@@ -283,13 +386,50 @@ async def test_run_game_pass_then_timeout(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(room, "finish", fake_finish)
     monkeypatch.setattr(room, "wait_action", fake_wait)
     monkeypatch.setattr(room_module, "roll_explosion", lambda _probability: False)
-    monkeypatch.setattr(room_module, "draw_probability", lambda _minimum, **_kwargs: (85, 85))
+    monkeypatch.setattr(room_module, "draw_probability", lambda _probability: (85, False))
 
     await room.run_game()
 
     assert room.holder is room.players[1]
     assert finished == [(room.players[1], "timeout")]
     assert len(sent) == 2
+
+
+@pytest.mark.asyncio
+async def test_run_game_splash_then_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_sweet_potato import room as room_module
+    from nonebot_plugin_sweet_potato.room import PotatoAction
+
+    room = _make_room()
+    room.probability = 95
+    sent: list[Any] = []
+    finished: list[tuple[Any, Any]] = []
+
+    async def fake_send(message: Any, event: Any = None) -> None:
+        sent.append(message)
+
+    async def fake_finish(burned: Any, reason: Any) -> None:
+        finished.append((burned, reason))
+        room.status = "ended"
+
+    actions: list[Any] = [PotatoAction(turn=1, kind="splash"), None]
+
+    async def fake_wait() -> Any:
+        return actions.pop(0)
+
+    monkeypatch.setattr(room, "send", fake_send)
+    monkeypatch.setattr(room, "finish", fake_finish)
+    monkeypatch.setattr(room, "wait_action", fake_wait)
+    monkeypatch.setattr(room_module, "draw_splash", lambda _probability: (88, "cool"))
+
+    await room.run_game()
+
+    assert room.probability == 88
+    assert room.holder is room.players[0]
+    assert room.total_splashes == 1
+    assert finished == [(room.players[0], "timeout")]
+    assert len(sent) == 2
+    assert "泼了些水" in "".join(str(item) for item in sent)
 
 
 # ---------- 面板与结算 ----------
@@ -306,6 +446,8 @@ async def test_panel_markdown_contains_clickable_targets() -> None:
     assert "> ### 可传递对象" in markdown
     assert '<qqbot-cmd-input text="/sweet-potato pass 2" show="玩家2" reference="false" />' in markdown
     assert '<qqbot-cmd-input text="/sweet-potato pass 3" show="玩家3" reference="false" />' in markdown
+    assert "> ### 泼水" in markdown
+    assert "剩余 2/2 次" in markdown
 
 
 @pytest.mark.asyncio
@@ -317,6 +459,7 @@ async def test_panel_text_lists_targets() -> None:
     assert "1. 玩家1" in text
     assert "3. 玩家3" in text
     assert "sweet-potato pass" in text
+    assert "泼水：剩余 2/2 次" in text
 
 
 @pytest.mark.asyncio
@@ -326,17 +469,23 @@ async def test_result_markdown() -> None:
     room.burn_reason = "hold"
     room.total_holds = 2
     room.total_passes = 3
+    room.total_splashes = 1
     room.holds = {"u1": 1, "u2": 1}
     room.passes = {"u1": 2, "u2": 1}
+    room.splashes = {"u2": 1}
     room.rewards = {"u1": 5, "u2": 7}
+    room.splash_outcomes = {"scald": 1}
+    room.scald_damage = {"u2": 5}
     markdown = await room.build_result_markdown()
     assert "烫手山芋 · 结算" in markdown
     assert "玩家1" in markdown
     assert "-10 HP" in markdown
     assert "捂热 **2** 次" in markdown
     assert "传递 **3** 次" in markdown
-    assert "- 玩家1：捂热 1 次，传递 2 次，获得 **5 vi**（被烫死）" in markdown
-    assert "- 玩家2：捂热 1 次，传递 1 次，获得 **7 vi**" in markdown
+    assert "泼水 **1** 次" in markdown
+    assert "- 玩家1：捂热 1 次，传递 2 次，泼水 0 次，获得 **5 vi**（被烫死）" in markdown
+    assert "- 玩家2：捂热 1 次，传递 1 次，泼水 1 次，获得 **7 vi**" in markdown
+    assert "泼水共引发 **1** 次水爆沸" in markdown
 
 
 # ---------- 结算与数据库 ----------
@@ -424,6 +573,7 @@ def _parse(text: str) -> Any:
         ("sweet-potato restart", "restart", None),
         ("sweet-potato quit", "quit", None),
         ("sweet-potato hold", "hold", None),
+        ("sweet-potato splash", "splash", None),
         ("sweet-potato pass 2", "pass", "2"),
         ("sweet-potato pass random", "pass", "random"),
     ],
@@ -447,12 +597,21 @@ def test_lang_keys_expand() -> None:
         "game.panel_target_line",
         "game.panel_text",
         "game.summary_start",
+        "game.summary_passed_stalled",
+        "game.summary_hold_stalled",
+        "game.summary_splash_cool",
+        "game.summary_splash_heat",
+        "game.summary_splash_scald",
+        "game.splash_left",
         "result.reward_row",
         "result.reason_timeout",
+        "result.scald",
         "info.rules",
         "rank.info",
         "risk.imminent",
+        "button.splash",
         "error.not_your_turn",
+        "error.splash_exhausted",
     ):
         assert key in keys, key
     # room / game / result 等分组不应被当作叶子节点

@@ -9,7 +9,11 @@ from nonebot.adapters.onebot.v11 import (
     MessageSegment as OB11MessageSegment,
     NoticeEvent,
 )
-from nonebot.adapters.onebot.v11.event import FriendRecallNoticeEvent, PokeNotifyEvent
+from nonebot.adapters.onebot.v11.event import (
+    FriendRecallNoticeEvent,
+    GroupAdminNoticeEvent,
+    PokeNotifyEvent,
+)
 from nonebot.log import logger
 from nonebot.matcher import Matcher
 from nonebot.typing import T_State
@@ -25,6 +29,7 @@ from sqlalchemy import select
 from ..config import config
 from ..models import PrivateChatSession
 from ..utils.group import enabled_group, enabled_private_chat
+from ..utils.group_admin import set_group_admin_status
 from .ego import moonlark_main
 from .session import create_group_session, create_private_session, get_session_directly
 
@@ -129,6 +134,18 @@ async def _(event: GroupRecallNoticeEvent, group_id: str = get_group_id()) -> No
     except KeyError:
         return
     await session.handle_recall(message_id)
+
+
+@on_notice(block=False).handle()
+async def _(
+    event: GroupAdminNoticeEvent,
+    bot: Bot,
+    session_id: str = get_group_id(),
+) -> None:
+    """OneBot 群管理员变动：同步 Moonlark 是否为管理员，失去管理员时自动关闭群管理功能"""
+    if str(event.user_id) != str(bot.self_id):
+        return
+    await set_group_admin_status(session_id, event.sub_type == "set")
 
 
 @on_notice(block=False).handle()

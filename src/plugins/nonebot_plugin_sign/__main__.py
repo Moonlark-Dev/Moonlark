@@ -56,6 +56,17 @@ AUTO_SIGN_TICKET_REWARD_DAYS = 5
 # 签到 VimCoin 公式中连续签到天数的封顶值
 SIGN_VIM_DAY_CAP = 15
 
+# 每日签到的好感度奖励（展示值 +1）。补签按漏签天数补发同样的数量，
+# 与 chat 提示词「每 1 点增长代表一次日常互动」对齐；霉运 buff 另行减半。
+SIGN_FAV_PER_DAY = 0.001
+
+# 签到 VimCoin / 经验公式使用的固定好感度因子。
+# 好感度可以靠 VimCoin 买礼物提升，若签到收入又随好感度上升，就会形成
+# 「好感度↑ → 签到 VimCoin/经验↑ → 更多礼物/更高等级 → 好感度↑」的长期正反馈。
+# 因此公式不再读取用户好感度，固定使用旧公式的下限 0.1（展示值 100，知心相伴）：
+# 展示值 ≤100 的用户数值与旧版完全一致，只有更高好感度的用户失去额外加成。
+SIGN_FAV_BASELINE = 0.1
+
 # 新用户签到福利：前 SIGN_NEW_USER_BONUS_TIMES 次使用签到（按累计签到次数算，不受断签影响），
 # 每次额外获得 SIGN_NEW_USER_BONUS_VIM VimCoin。此前已经注册但从未签到的用户同样算新用户。
 SIGN_NEW_USER_BONUS_TIMES = 3
@@ -130,7 +141,7 @@ async def _calc_sign_exp(user_id: str, sign_days: int) -> dict:
     user = await get_user(user_id, writable=True)
     level = user.get_level()
     origin_exp = user.get_experience()
-    exp = round(random.random() * level / 2 * max(user.get_fav(), 0.1) * min(sign_days + 1, 15) + 1)
+    exp = round(random.random() * level / 2 * SIGN_FAV_BASELINE * min(sign_days + 1, 15) + 1)  # nosec B311
     if level <= 4:
         exp = round(exp * 1.3)
     await user.add_experience(exp)
@@ -142,19 +153,22 @@ async def _calc_sign_exp(user_id: str, sign_days: int) -> dict:
     }
 
 
-def _sign_vim_formula(level: int, fav: float, sign_days: int, roll: float, luck_roll: float) -> float:
+def _sign_vim_formula(level: int, sign_days: int, roll: float, luck_roll: float) -> float:
     """签到 VimCoin 公式；两处随机数由调用方给出，便于用期望值估算补签花费。
 
     旧公式对等级 / 好感度取四次方根，高等级玩家的签到收入约为新玩家的 7 倍
     （生产数据：L25 约 121vi/天，L1 约 18vi/天）。这里改为六次方根并把系数随之
-    调大，压缩收入曲线：新玩家略升到约 23vi/天，L25 高好感约 82vi/天，差距从
-    约 7 倍降到约 3.6 倍；同时给 L0 固定的约 19vi/天兜底。
+    调大，压缩收入曲线：新玩家略升到约 23vi/天，L25 连续 15 天约 57vi/天；
+    同时给 L0 固定的约 19vi/天兜底。
+
+    公式只使用等级与连续签到天数，不再读取好感度（见 SIGN_FAV_BASELINE），
+    避免「高好感度 → 更高签到收入 → 更多礼物 → 更高好感度」的长期正反馈。
     """
     return round(
         1
         + 36
         * math.pow(
-            (1000 + roll) * level * max(fav, 0.1) / 5 * min(sign_days, SIGN_VIM_DAY_CAP) / 8 + 1,
+            (1000 + roll) * level * SIGN_FAV_BASELINE / 5 * min(sign_days, SIGN_VIM_DAY_CAP) / 8 + 1,
             1 / 6,
         )
         * luck_roll,
@@ -162,9 +176,9 @@ def _sign_vim_formula(level: int, fav: float, sign_days: int, roll: float, luck_
     )
 
 
-def _expected_sign_vim(level: int, fav: float, sign_days: int) -> float:
+def _expected_sign_vim(level: int, sign_days: int) -> float:
     """签到 VimCoin 的期望值：两处随机数都取 (0, 1) 的期望 0.5"""
-    return _sign_vim_formula(level, fav, sign_days, 0.5, 0.5)
+    return _sign_vim_formula(level, sign_days, 0.5, 0.5)
 
 
 async def _calc_sign_vim(user_id: str, sign_days: int, bonus: float = 0.0) -> dict:
@@ -177,7 +191,7 @@ async def _calc_sign_vim(user_id: str, sign_days: int, bonus: float = 0.0) -> di
     origin = user.get_vimcoin()
     roll = random.random()  # nosec B311
     luck_roll = random.random()  # nosec B311
-    vim = _sign_vim_formula(user.get_level(), user.get_fav(), sign_days, roll, luck_roll)
+    vim = _sign_vim_formula(user.get_level(), sign_days, roll, luck_roll)
     # 霉运 buff：签到获得的 VimCoin 按层数减半
     vim = round(vim * await get_bad_luck_multiplier(user_id), 1)
     await user.add_vimcoin(vim)
@@ -203,7 +217,7 @@ async def _calc_sign_fav(user_id: str) -> dict:
     user = await get_user(user_id, writable=True)
     origin = user.get_display_fav()
     # 霉运 buff：签到获得的好感度按层数减半
-    fav = 0.001 * await get_bad_luck_multiplier(user_id)
+    fav = SIGN_FAV_PER_DAY * await get_bad_luck_multiplier(user_id)
     await user.add_fav(fav)
     return {
         "text": await lang.text("image.fav", user_id),
@@ -229,8 +243,7 @@ def get_resign_cost(user: MoonlarkUser, missed_days: int) -> int:
     霉运 buff 只降低实际收益、不计入费用，因此受霉运影响时实际回收率会更低。
     """
     level = user.get_level()
-    fav = user.get_fav()
-    expected_vim = sum(_expected_sign_vim(level, fav, day) for day in range(1, missed_days + 1))
+    expected_vim = sum(_expected_sign_vim(level, day) for day in range(1, missed_days + 1))
     return max(1, round(expected_vim / get_resign_recovery_rate(missed_days)))
 
 
@@ -329,7 +342,7 @@ async def perform_sign(
             got_vim += (await _calc_sign_vim(user_id, day_count))["add"]
             got_exp += (await _calc_sign_exp(user_id, day_count))["add"]
         user = await get_user(user_id, writable=True)
-        await user.add_fav(0.001 * missed_days * await get_bad_luck_multiplier(user_id))
+        await user.add_fav(SIGN_FAV_PER_DAY * missed_days * await get_bad_luck_multiplier(user_id))
         resign_result = {"days": missed_days, "vim": round(got_vim, 1), "exp": got_exp, "cost": resign_cost or 0}
 
     # ====== 连续签到奖励：每连续签到 5 天奖励一张自动签到券 ======

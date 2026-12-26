@@ -21,11 +21,16 @@ from sqlalchemy import select
 from .lang import lang
 from .logic import (
     HOLD_ACTION,
+    MAX_PROBABILITY,
+    SPLASH_MAX_USES,
+    SPLASH_SCALD_DAMAGE,
     TRANSFER_ACTION,
     Action,
-    calculate_min_proability,
+    SplashOutcome,
+    calculate_min_probability,
     draw_initial_probability,
     draw_probability,
+    draw_splash,
     get_reward,
     get_risk_level,
     pick_random,
@@ -85,12 +90,19 @@ class HotPotatoRoom:
         self.successful_holds: dict[str, int] = {}
         self.pending_holds: dict[str, int] = {}
         self.rewards: dict[str, int] = {}
+        # 泼水：每人次数、全房次数、结果统计与爆沸烫伤
+        self.splashes: dict[str, int] = {}
+        self.total_splashes = 0
+        self.splash_outcomes: dict[str, int] = {}
+        self.scald_damage: dict[str, int] = {}
         self.burned: Optional[PotatoPlayer] = None
         self.burn_reason: Optional[BurnReason] = None
         self.action_queue: asyncio.Queue[PotatoAction] = asyncio.Queue()
         self.game_task: Optional[asyncio.Task[None]] = None
         self.dissolve_task: Optional[asyncio.Task[None]] = None
         self.finishing = False
+        # 最近一次重新抽取是否「捂不动」（概率没有上升）
+        self.last_stalled = False
 
     # ---------- 玩家 ----------
 
@@ -109,6 +121,10 @@ class HotPotatoRoom:
     @property
     def is_full(self) -> bool:
         return len(self.players) >= MAX_PLAYERS
+
+    def get_splash_left(self, user_id: str) -> int:
+        """当前玩家本局还能泼水的次数。"""
+        return max(0, SPLASH_MAX_USES - self.splashes.get(user_id, 0))
 
     def update_event(self, event: Event) -> None:
         self.last_event = event
@@ -221,6 +237,12 @@ class HotPotatoRoom:
             )
         if not target_lines:
             target_lines.append(await lang.text("game.no_targets", holder.user_id))
+        splash = await lang.text(
+            "game.splash_left",
+            holder.user_id,
+            self.get_splash_left(holder.user_id),
+            SPLASH_MAX_USES,
+        )
         return await lang.text(
             "game.panel_markdown",
             holder.user_id,
@@ -228,6 +250,7 @@ class HotPotatoRoom:
             summary=summary,
             risk=risk,
             targets="\n".join(target_lines),
+            splash=splash,
         )
 
     async def build_panel_text(self, summary: str) -> str:
@@ -238,12 +261,19 @@ class HotPotatoRoom:
         target_lines = [f"{index}. {player.nickname}" for index, player in self.get_pass_targets()]
         if not target_lines:
             target_lines.append(await lang.text("game.no_targets", holder.user_id))
+        splash = await lang.text(
+            "game.splash_left",
+            holder.user_id,
+            self.get_splash_left(holder.user_id),
+            SPLASH_MAX_USES,
+        )
         return await lang.text(
             "game.panel_text",
             holder.user_id,
             summary=summary,
             risk=risk,
             targets="\n".join(target_lines),
+            splash=splash,
         )
 
     async def build_panel_message(self, summary: str) -> UniMessage:
@@ -263,6 +293,11 @@ class HotPotatoRoom:
                         text=f"{prefix}sweet-potato pass random",
                     ),
                     Button("enter", await lang.text("button.hold", holder.user_id), text=f"{prefix}sweet-potato hold"),
+                    Button(
+                        "enter",
+                        await lang.text("button.splash", holder.user_id),
+                        text=f"{prefix}sweet-potato splash",
+                    ),
                     # 一行仅有一个按钮
                     row=1,
                 )
@@ -286,11 +321,16 @@ class HotPotatoRoom:
         self.successful_holds = {}
         self.pending_holds = {}
         self.rewards = {}
+        self.splashes = {}
+        self.total_splashes = 0
+        self.splash_outcomes = {}
+        self.scald_damage = {}
+        self.last_stalled = False
         self.action_queue = asyncio.Queue()
         self.holder = pick_random(self.players)
         initial = draw_initial_probability(self.potato_type.initial_probability_range)
         self.probability = initial
-        self.min_probability = calculate_min_proability(self.probability)
+        self.min_probability = calculate_min_probability(self.probability)
 
     def begin(self) -> None:
         self.reset_game()
@@ -325,15 +365,23 @@ class HotPotatoRoom:
                 if not self.pass_potato(action.target):
                     await self.finish(passer, "pass")
                     return
-                summary_key = "game.summary_passed"
+                summary_key = "game.summary_passed_stalled" if self.last_stalled else "game.summary_passed"
                 summary_args = (passer.nickname,)
-            else:
+            elif action.kind == "hold":
                 holder = self.holder
                 if not self.hold_potato():
                     await self.finish(holder, "hold")
                     return
-                summary_key = "game.summary_hold"
+                summary_key = "game.summary_hold_stalled" if self.last_stalled else "game.summary_hold"
                 summary_args = ()
+            else:
+                # 泼水：不传山芋、不计奖，只改变温度和持有者的手气
+                outcome = await self.splash_potato()
+                if outcome is None:
+                    # 次数已经用完（处理器校验与实际执行之间的竞态），重新发送面板
+                    continue
+                summary_key = f"game.summary_splash_{outcome}"
+                summary_args = (SPLASH_SCALD_DAMAGE,) if outcome == "scald" else ()
 
     async def wait_action(self) -> Optional[PotatoAction]:
         """等待当前持有者的操作，超过 60s 返回 None（爆炸）。"""
@@ -363,12 +411,17 @@ class HotPotatoRoom:
         if amount > 0:
             self.rewards[player.user_id] = self.rewards.get(player.user_id, 0) + amount
 
+    def update_probability(self) -> None:
+        """重新抽取升温后的概率，并同步当前概率最低值。"""
+        self.probability, self.last_stalled = draw_probability(self.probability)
+        self.min_probability = calculate_min_probability(self.probability)
+
     def pass_potato(self, target: PotatoPlayer) -> bool:
         """按当前概率判定传递；返回是否成功（False 表示持有者被烫到）。"""
         holder = self.holder
         if holder is None:
             return False
-        reward = get_reward(self.probability, "pass")
+        reward = get_reward(self.probability, TRANSFER_ACTION)
         if roll_explosion(self.probability):
             return False
         self.total_passes += 1
@@ -377,26 +430,49 @@ class HotPotatoRoom:
         pending = self.pending_holds.pop(holder.user_id, 0)
         self.successful_holds[holder.user_id] = self.successful_holds.get(holder.user_id, 0) + pending
         self.holder = target
-        self.probability, self.min_probability = draw_probability(self.min_probability, after_pass=True)
+        self.update_probability()
         self.add_reward(holder, reward)
         return True
 
     def hold_potato(self) -> bool:
-        """重新抽取爆炸概率；返回是否成功（False 表示抽到 100% 立即爆炸）。"""
+        """重新抽取升温后的概率；返回是否成功（False 表示山芋在手里炸了）。"""
         holder = self.holder
-        if holder is None:
+        if holder is None or self.probability >= MAX_PROBABILITY:
             return False
-        reward = get_reward(self.probability, "hold")
-        probability, new_min = draw_probability(self.min_probability)
-        if probability >= 100:
+        reward = get_reward(self.probability, HOLD_ACTION)
+        probability, stalled = draw_probability(self.probability)
+        self.last_stalled = stalled
+        if probability >= MAX_PROBABILITY:
+            self.probability = probability
+            self.min_probability = calculate_min_probability(probability)
             return False
         self.probability = probability
-        self.min_probability = new_min
+        self.min_probability = calculate_min_probability(probability)
         self.total_holds += 1
         self.holds[holder.user_id] = self.holds.get(holder.user_id, 0) + 1
         self.pending_holds[holder.user_id] = self.pending_holds.get(holder.user_id, 0) + 1
         self.add_reward(holder, reward)
         return True
+
+    async def splash_potato(self) -> Optional[SplashOutcome]:
+        """泼水降温 / 激热 / 被爆沸的水汽烫到；次数用尽时返回 None。"""
+        holder = self.holder
+        if holder is None or self.get_splash_left(holder.user_id) <= 0:
+            return None
+        self.splashes[holder.user_id] = self.splashes.get(holder.user_id, 0) + 1
+        self.total_splashes += 1
+        probability, outcome = draw_splash(self.probability)
+        self.splash_outcomes[outcome] = self.splash_outcomes.get(outcome, 0) + 1
+        if outcome == "scald":
+            # 水爆沸：直接烫伤泼水的人，山芋温度不变
+            self.scald_damage[holder.user_id] = self.scald_damage.get(holder.user_id, 0) + SPLASH_SCALD_DAMAGE
+            user = await get_user(holder.user_id)
+            await user.damage(SPLASH_SCALD_DAMAGE)
+            return outcome
+        self.probability = probability
+        self.min_probability = calculate_min_probability(probability)
+        self.last_stalled = False
+        return outcome
 
     # ---------- 结算 ----------
 
@@ -464,7 +540,15 @@ class HotPotatoRoom:
                     ],
                 ),
             )
-        sections.append(await lang.text("result.counts", self.owner, self.total_holds, self.total_passes))
+        sections.append(
+            await lang.text(
+                "result.counts",
+                self.owner,
+                self.total_holds,
+                self.total_passes,
+                self.total_splashes,
+            ),
+        )
         reward_lines = [await lang.text("result.reward_title", self.owner)]
         for player in self.players:
             mark = await lang.text("result.burned_mark", self.owner) if player is self.burned else ""
@@ -475,11 +559,17 @@ class HotPotatoRoom:
                     player.nickname,
                     self.holds.get(player.user_id, 0),
                     self.passes.get(player.user_id, 0),
+                    self.splashes.get(player.user_id, 0),
                     self.rewards.get(player.user_id, 0),
                     mark,
                 ),
             )
         sections.append("\n".join(reward_lines))
+        scald_count = self.splash_outcomes.get("scald", 0)
+        if scald_count > 0:
+            sections.append(
+                await lang.text("result.scald", self.owner, scald_count, sum(self.scald_damage.values())),
+            )
         return "\n\n".join(sections)
 
     async def build_result_message(self) -> UniMessage:

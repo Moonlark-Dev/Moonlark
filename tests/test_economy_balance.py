@@ -2,7 +2,7 @@
 
 覆盖：
 
-- 签到收入曲线被压缩（新玩家与高等级玩家差距不超过 4 倍）；
+- 签到收入曲线被压缩（新玩家与高等级玩家差距不超过 4 倍），且不再读取好感度；
 - 小游戏奖励饱和、单局封顶、按日累计封顶；
 - 时间系数随游玩时间单调下降且有下限；
 - 关灯挑战积分不再随步数接近 √面积 而爆炸；
@@ -20,16 +20,63 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 def test_sign_income_curve_is_compressed() -> None:
     from nonebot_plugin_sign.__main__ import _sign_vim_formula
 
-    newbie = _sign_vim_formula(1, 0.1, 1, 0.5, 0.5)
-    veteran = _sign_vim_formula(25, 0.9, 15, 0.5, 0.5)
-    level_zero = _sign_vim_formula(0, 0.0, 1, 0.5, 0.5)
+    newbie = _sign_vim_formula(1, 1, 0.5, 0.5)
+    veteran = _sign_vim_formula(25, 15, 0.5, 0.5)
+    level_zero = _sign_vim_formula(0, 1, 0.5, 0.5)
 
     assert 20 <= newbie <= 25
-    assert 75 <= veteran <= 85
+    # 签到收入不再有高好感度加成：L25 连续 15 天约为 57vi/天（旧版高好感约 82）
+    assert 50 <= veteran <= 60
     assert veteran / newbie < 4
     assert 18 <= level_zero <= 20
     # 连续签到仍应带来更高收入
-    assert _sign_vim_formula(10, 0.5, 15, 0.5, 0.5) > _sign_vim_formula(10, 0.5, 1, 0.5, 0.5)
+    assert _sign_vim_formula(10, 15, 0.5, 0.5) > _sign_vim_formula(10, 1, 0.5, 0.5)
+
+
+async def test_sign_rewards_do_not_read_favorability(monkeypatch: pytest.MonkeyPatch) -> None:
+    """签到 VimCoin 与经验都不再读取好感度，切断「好感度→收入→礼物→好感度」正反馈"""
+    from unittest.mock import AsyncMock
+
+    import nonebot_plugin_sign.__main__ as module
+
+    class _User:
+        def __init__(self) -> None:
+            self.experience = 100
+            self.vimcoin = 0.0
+
+        def get_level(self) -> int:
+            return 10
+
+        def get_fav(self) -> float:
+            raise AssertionError("签到收入不应读取好感度")
+
+        def get_experience(self) -> int:
+            return self.experience
+
+        def get_vimcoin(self) -> float:
+            return self.vimcoin
+
+        async def add_experience(self, count: int) -> None:
+            self.experience += count
+
+        async def add_vimcoin(self, count: float) -> None:
+            self.vimcoin += count
+
+    users = {"low": _User(), "high": _User()}
+
+    async def fake_get_user(user_id: str, *, writable: bool = False) -> _User:
+        return users[user_id]
+
+    monkeypatch.setattr(module, "get_user", fake_get_user)
+    monkeypatch.setattr(module, "lang", SimpleNamespace(text=AsyncMock(return_value="text")))
+    monkeypatch.setattr(module, "get_bad_luck_multiplier", AsyncMock(return_value=1.0))
+    monkeypatch.setattr(module.random, "random", lambda: 0.5)
+
+    low = {"exp": await module._calc_sign_exp("low", 5), "vim": await module._calc_sign_vim("low", 5)}
+    high = {"exp": await module._calc_sign_exp("high", 5), "vim": await module._calc_sign_vim("high", 5)}
+
+    assert low["exp"]["add"] == high["exp"]["add"]
+    assert low["vim"]["formula"] == pytest.approx(high["vim"]["formula"])
 
 
 def test_minigame_reward_is_saturated_and_capped() -> None:

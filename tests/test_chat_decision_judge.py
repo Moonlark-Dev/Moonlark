@@ -232,6 +232,8 @@ async def test_evaluate_reply_private_skips_favor_target_question(monkeypatch: p
     assert evaluation is not None
     assert "favor_target" not in captured["questions"]
     assert "favor_score" in captured["questions"]
+    # 私聊的 decision 同样包含 interest（只用于困倦度浮动，不影响触发概率）
+    assert "interest" in captured["questions"]
     assert evaluation.favor_target == "小明"
     assert evaluation.favor_score == 1
     assert evaluation.favor_changed is True
