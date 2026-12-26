@@ -1,5 +1,6 @@
 from datetime import datetime, time
-from typing import Literal, Optional, TypedDict, cast
+from typing import Literal, Optional, cast
+from typing_extensions import TypedDict
 
 from fastapi import FastAPI, HTTPException, status
 from nonebot import get_app
