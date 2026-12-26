@@ -151,7 +151,7 @@ async def test_fetch_group_members_from_last_seen(db) -> None:
 
     now = datetime.now()
     async with db() as session:
-        # 未绑定用户：lastseen 里就是 openid，近期消息带发送者昵称
+        # 未绑定用户：lastseen 按平台 ID（openid）记录，近期消息带发送者昵称
         session.add(
             LastSeenRecord(user_id="openid-1", session_id="qq_group-openid", last_seen=now - timedelta(minutes=1))
         )
@@ -164,8 +164,12 @@ async def test_fetch_group_members_from_last_seen(db) -> None:
                 group_id="qq_group-openid",
             ),
         )
-        # 已绑定主账号：近期 Message Summary 的 platform_user_id 能直接还原 openid
-        session.add(LastSeenRecord(user_id="10001", session_id="qq_group-openid", last_seen=now - timedelta(minutes=2)))
+        # 已绑定主账号：新记录按平台 ID 写入（openid-2），旧的主账号记录按主账号汇总去重
+        session.add(MainAccountMapping(user_id="openid-2", main_account="10001"))
+        session.add(
+            LastSeenRecord(user_id="openid-2", session_id="qq_group-openid", last_seen=now - timedelta(minutes=2))
+        )
+        session.add(LastSeenRecord(user_id="10001", session_id="qq_group-openid", last_seen=now - timedelta(minutes=3)))
         session.add(
             GroupMessage(
                 message="你好",
@@ -175,11 +179,17 @@ async def test_fetch_group_members_from_last_seen(db) -> None:
                 group_id="qq_group-openid",
             ),
         )
-        # 只有主账号映射（无近期消息）：取非纯数字的子账号作为 openid，昵称取主账号 Moonlark 昵称
-        session.add(LastSeenRecord(user_id="10002", session_id="qq_group-openid", last_seen=now - timedelta(minutes=3)))
+        # 只有旧的主账号记录（无近期消息）：按主账号映射回非纯数字子账号，昵称取主账号 Moonlark 昵称
+        session.add(LastSeenRecord(user_id="10002", session_id="qq_group-openid", last_seen=now - timedelta(minutes=4)))
         session.add(MainAccountMapping(user_id="openid-3", main_account="10002"))
         session.add(MainAccountMapping(user_id="10003", main_account="10002"))
         session.add(UserData(user_id="10002", nickname="丙", register_time=now, config="{}"))
+        # 新记录直接是平台 ID（openid），昵称取主账号的 Moonlark 昵称
+        session.add(MainAccountMapping(user_id="openid-5", main_account="10005"))
+        session.add(
+            LastSeenRecord(user_id="openid-5", session_id="qq_group-openid", last_seen=now - timedelta(minutes=5))
+        )
+        session.add(UserData(user_id="10005", nickname="戊", register_time=now, config="{}"))
         # 兼容不带 qq_ 前缀的历史 session_id；昵称取 GuestUser
         session.add(LastSeenRecord(user_id="10004", session_id="group-openid", last_seen=now - timedelta(days=4)))
         session.add(GuestUser(user_id="10004", nickname="丁"))
@@ -192,11 +202,12 @@ async def test_fetch_group_members_from_last_seen(db) -> None:
         await session.commit()
 
     members = await fetch_group_members_from_last_seen("group-openid")
-    assert [member.member_openid for member in members] == ["openid-1", "openid-2", "openid-3", "10004"]
+    assert [member.member_openid for member in members] == ["openid-1", "openid-2", "openid-3", "openid-5", "10004"]
     assert {member.member_openid: member.nickname for member in members} == {
         "openid-1": "甲",
         "openid-2": "乙",
         "openid-3": "丙",
+        "openid-5": "戊",
         "10004": "丁",
     }
 
@@ -212,7 +223,7 @@ async def test_fetch_group_members_from_last_seen_empty(db) -> None:
 async def test_fetch_group_members_from_last_seen_without_plugin(monkeypatch) -> None:
     from nonebot_plugin_qq_group import fallback
 
-    monkeypatch.setattr(fallback, "_load_last_seen_model", lambda: None)
+    monkeypatch.setattr(fallback, "_load_last_seen_query", lambda: None)
     assert await fallback.fetch_group_members_from_last_seen("group-openid") == []
 
 
@@ -325,7 +336,9 @@ async def test_refresh_group_members_derives_from_last_seen(db) -> None:
     now = datetime.now()
     async with db() as session:
         session.add(LastSeenRecord(user_id="openid-1", session_id="qq_group-openid", last_seen=now))
-        session.add(LastSeenRecord(user_id="10001", session_id="qq_group-openid", last_seen=now - timedelta(days=2)))
+        session.add(LastSeenRecord(user_id="openid-2", session_id="qq_group-openid", last_seen=now - timedelta(days=2)))
+        # 旧的主账号记录会与新平台 ID 记录按主账号汇总成一个成员
+        session.add(LastSeenRecord(user_id="10001", session_id="qq_group-openid", last_seen=now - timedelta(days=3)))
         session.add(
             LastSeenRecord(user_id="openid-old", session_id="qq_group-openid", last_seen=now - timedelta(days=20))
         )

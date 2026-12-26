@@ -11,12 +11,13 @@ QQ 开放平台的[获取群基本信息](https://bot.q.qq.com/wiki/develop/api-
 接口，而是直接按 `nonebot_plugin_last_seen` 的记录判定：**近 14 天在本群说过话的
 群员视为本群群员**。插件周期性把该活跃成员列表写入缓存表：
 
-- `last_seen` 以 `get_user_id()` 归一化后的主账号 ID 为键，而 QQ 官方适配器需要
-  `member_openid`：近期群消息（`message_summary` 的 `GroupMessage.platform_user_id`）
-  优先用于还原原生 ID，更早的成员通过 `MainAccountMapping` 反查子账号（优先非纯数字
-  的 openid 候选），没有映射时保留原 ID；
-- 昵称优先取 Moonlark 中的昵称，缺失时回退到近期群消息的发送者昵称，再用
-  `fill_user_nicknames` 补全没有昵称的已注册用户 / 未注册游客（`GuestUser`）；
+- `last_seen` 按平台原生用户 ID 存储（QQ 官方群里就是 `member_openid`），同一个
+  主账号可能同时有多个平台账号 / 历史上按主账号写入的旧记录，查询时通过
+  `MainAccountMapping` 归到主账号汇总去重，每个主账号只产出一个 `member_openid`：
+  优先取记录里的非纯数字平台 ID；只有旧的主账号记录时，回退近期群消息（`message_summary`
+  的 `GroupMessage.platform_user_id`）或反查子账号（优先非纯数字的 openid 候选）；
+- 昵称优先取主账号 / openid 在 Moonlark 中的昵称，缺失时回退到近期群消息的发送者
+  昵称，再用 `fill_user_nicknames` 补全没有昵称的已注册用户 / 未注册游客（`GuestUser`）；
 - `last_seen` 插件未加载或查询失败时成员列表为空，不影响群基本信息的使用。
 
 相关配置见 `.env.template` 中的 `QQ_GROUP_*` 配置项。
@@ -81,8 +82,8 @@ async def refresh_group_members(bot: QQBot, group_openid: str) -> list[QQGroupMe
 async def fetch_group_members_from_last_seen(group_openid: str) -> list[QQGroupMemberInfo]:
 ```
 
-直接从 lastseen 记录查询近 14 天在本群发过言的成员（按最近活跃时间倒序，返回前会
-还原 `member_openid` 与昵称）；插件未加载、没有记录或查询失败时返回空列表。
+直接从 lastseen 记录查询近 14 天在本群发过言的成员（按主账号汇总、最近活跃时间
+倒序，返回前会还原 `member_openid` 与昵称）；插件未加载、没有记录或查询失败时返回空列表。
 
 ```python
 async def refresh_group_info(bot: QQBot, group_openid: str) -> Optional[QQGroupInfo]:
