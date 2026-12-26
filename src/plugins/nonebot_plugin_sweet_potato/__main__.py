@@ -14,6 +14,7 @@ from nonebot_plugin_ranking import generate_image
 from nonebot_plugin_userinfo import EventUserInfo, UserInfo
 
 from .lang import lang
+from .logic import SPLASH_MAX_USES
 from .potatoes import get_active_potato
 from .room import MAX_PLAYERS, MIN_PLAYERS, HotPotatoRoom, get_rank_data, get_room, rooms
 
@@ -29,6 +30,7 @@ sweet_potato = on_alconna(
         Subcommand("quit"),
         Subcommand("pass", Args["target?", At | str]),
         Subcommand("hold"),
+        Subcommand("splash"),
     ),
 )
 
@@ -262,4 +264,25 @@ async def hold_handler(
         await lang.finish("error.not_your_turn", user_id, holder_name)
     room.update_event(event)
     room.submit_action("hold")
+    await sweet_potato.finish()
+
+
+@sweet_potato.assign("splash")
+async def splash_handler(
+    event: Event,
+    user_id: str = get_user_id(),
+    group_id: str = get_group_id(),
+    private: bool = is_private_message(),
+) -> None:
+    await require_group(private, user_id)
+    room = await get_play_room(group_id, user_id)
+    if room.status != "playing":
+        await lang.finish("error.not_playing", user_id)
+    if room.holder is None or room.holder.user_id != user_id:
+        holder_name = room.holder.nickname if room.holder is not None else ""
+        await lang.finish("error.not_your_turn", user_id, holder_name)
+    if room.get_splash_left(user_id) <= 0:
+        await lang.finish("error.splash_exhausted", user_id, SPLASH_MAX_USES)
+    room.update_event(event)
+    room.submit_action("splash")
     await sweet_potato.finish()

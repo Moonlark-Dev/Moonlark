@@ -331,8 +331,19 @@ class ToolManager:
                 tools.append(processor.query_image)
             tools.append(processor.send_message)
 
-            # delete_message：说错话时撤回自己刚发的消息（并退还 Token）
+            # delete_message：说错话时撤回自己刚发的消息（并退还 Token）；
+            # 群管理功能开启后也可撤回群成员的消息
             tools.append(processor.delete_message)
+
+            # 群管理工具：仅在群管理功能开启且 Moonlark 是管理员时可用
+            admin_enabled = False
+            try:
+                admin_enabled = await processor._is_admin_feature_enabled()
+            except Exception as e:
+                logger.debug(f"[Chat] 检查群管理功能开关失败: {e}")
+            if admin_enabled:
+                tools.append(self.mute_member)
+                tools.append(self.unmute_member)
 
             # leave_for_a_while
             tools.append(processor.leave_for_a_while)
@@ -395,6 +406,18 @@ class ToolManager:
 
         return await create_function_list(tools, emoji_table=emoji_id_table)
 
+    async def mute_member(self, nickname: str, duration_minutes: int = 10) -> str:
+        """禁言群成员（仅群管理功能开启时注册为可用工具）"""
+        if self.processor is None:
+            raise RuntimeError("processor is None")
+        return await self.processor.mute_member(nickname, duration_minutes)
+
+    async def unmute_member(self, nickname: str) -> str:
+        """解除群成员禁言（仅群管理功能开启时注册为可用工具）"""
+        if self.processor is None:
+            raise RuntimeError("processor is None")
+        return await self.processor.unmute_member(nickname)
+
     async def deal_interaction_request(self, interaction_id: str, deal_type: Literal["dodge", "bite", "enjoy"]) -> None:
         if self.processor is None:
             raise RuntimeError("processor is not set")
@@ -446,7 +469,7 @@ class ToolManager:
         subject = (note_check_result["subject"] or "").strip()
         if error_text := await self._validate_note_subject(note_type, subject):
             return error_text
-        await note_manager.create_note(
+        note = await note_manager.create_note(
             content=text,
             keywords=keywords or "",
             expire_hours=expire_hours or 87600,
@@ -454,6 +477,9 @@ class ToolManager:
             subject=subject,
             private=bool(note_check_result["private"]),
         )
+        record = getattr(self.processor, "record_memory_round_note", None)
+        if callable(record):
+            record(note)
 
     async def apply_pending_note(self, note_id: int) -> str:
         """应用一条待定笔记到永久存储
@@ -489,7 +515,7 @@ class ToolManager:
             return error_text
 
         note_manager = await get_context_notes(self.processor.session.session_id)
-        await note_manager.create_note(
+        note = await note_manager.create_note(
             content=content,
             keywords=keywords or "",
             expire_hours=expire_hours or 87600,
@@ -497,6 +523,9 @@ class ToolManager:
             subject=subject,
             private=bool(note_check_result["private"]),
         )
+        record = getattr(self.processor, "record_memory_round_note", None)
+        if callable(record):
+            record(note)
         self.processor.pending_notes.pop(note_id, None)
 
         return await self.text("pending_note.applied", note_id, content)

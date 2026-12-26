@@ -148,3 +148,24 @@ async def test_recovery_respects_user_write_lock(recovery_db):
 
     await asyncio.wait_for(task, timeout=30)
     assert (await load("20021")).health == pytest.approx(25.0)
+
+
+@pytest.mark.asyncio
+async def test_recovery_aggregates_last_seen_by_main_account(recovery_db):
+    """lastseen 按平台 ID 写入时，定时任务按主账号汇总后仍能恢复该用户的 HP"""
+    from nonebot_plugin_larkutils.models import MainAccountMapping
+    from nonebot_plugin_last_seen.models import LastSeenRecord
+
+    factory, add_user, load = recovery_db
+    now = datetime.now()
+    await add_user("20031", health=50.0)
+    async with factory() as session:
+        session.add(MainAccountMapping(user_id="openid-20031", main_account="20031"))
+        session.add(
+            LastSeenRecord(user_id="openid-20031", session_id="global", last_seen=now - timedelta(minutes=10)),
+        )
+        await session.commit()
+
+    await _run_recovery()
+
+    assert (await load("20031")).health == pytest.approx(55.0)
