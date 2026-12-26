@@ -127,6 +127,7 @@ SHOP_ERROR_KEYS = {
     "no_gold": "error.no_gold",
     "no_cards": "error.no_cards",
     "no_pending": "error.no_pending",
+    "not_in_room": "error.not_in_room",
 }
 
 

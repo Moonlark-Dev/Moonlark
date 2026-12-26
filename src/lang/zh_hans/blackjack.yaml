@@ -98,11 +98,6 @@ button:
   done: 完成购物
   discard: 丢弃
   keep: 保留
-  skip: 跳过
-  refresh: 刷新商店
-  done: 完成购物
-  discard: 丢弃
-  keep: 保留
 
 room:
   title_md: "### 21点房间"
