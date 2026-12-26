@@ -8,7 +8,11 @@ from ....lang import lang
 
 class YarnBall(GiftItem):
 
-    fav_value: float = 0.00015
+    # 商店售价 300vi；1 展示值约合 100vi，故为 +3。
+    fav_value: float = 0.003
+    # 商城礼物六种共享每天 1 件上限，避免高余额玩家一天内集中兑换好感度。
+    daily_gift_limit: int = 1
+    daily_gift_group: str = "shop"
 
     def setupLang(self) -> None:
         self.lang = lang

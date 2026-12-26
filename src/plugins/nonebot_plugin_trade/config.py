@@ -53,6 +53,10 @@ class Config(BaseModel):
     trade_open_gap_minutes: int = 30
     # 每天开盘时是否围绕基准配置随机抽取当日 CandleBridge 参数与跳空时长（增加行情多样性）
     trade_randomize_daily_model: bool = True
+    # 网页端交易页地址（私聊主面板「打开网页」按钮跳转地址）
+    trade_web_url: str = "https://moonlark.itcdt.top/#/trade"
+    # 私聊打开网页的一键登录验证码有效期（秒）
+    trade_web_code_ttl: int = 300
 
 
 config = get_plugin_config(Config)

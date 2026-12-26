@@ -1,11 +1,13 @@
 from typing import Literal, Optional, cast
 
+from nonebot import logger
 from nonebot.adapters import Bot
 from nonebot.adapters.onebot.v11 import Bot as OB11Bot
 from nonebot.adapters.qq import Bot as QQBot
 from nonebot_plugin_alconna import Target, UniMessage
 from nonebot_plugin_chat.config import config
 from nonebot_plugin_chat.types import AdapterUserInfo
+from nonebot_plugin_chat.utils.group_admin import refresh_group_admin_status
 from nonebot_plugin_ghot.function import get_group_hot_score
 from nonebot_plugin_larkuser import get_user
 from nonebot_plugin_qq_group import (
@@ -101,6 +103,11 @@ class GroupSession(BaseSession):
 
     async def setup(self) -> None:
         await super().setup()
+        try:
+            # 创建/恢复会话时同步一次机器人管理员状态；不是管理员会自动关闭群管理功能
+            await refresh_group_admin_status(self.session_id, self.bot, self.adapter_group_id)
+        except Exception as e:
+            logger.debug(f"[Chat] 同步群 {self.session_id} 的机器人管理员状态失败: {e}")
         await self.calculate_ghot_coefficient()
 
     async def send_poke(self, target_id: str) -> None:
