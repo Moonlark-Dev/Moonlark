@@ -1187,7 +1187,7 @@ class MessageProcessor:
             "prompt_group.state",
             mood_text,
             status_manager.get_mood_retention(),
-            mood_reason,
+            mood_reason,  # en_us / zh_tw 文案仍保留原因占位，多传的参数会被忽略
         )
 
         tiredness = round(moonlark_main.sleep_controller.tiredness * 100)
@@ -1250,7 +1250,7 @@ class MessageProcessor:
             "prompt_group.state",
             mood_text,
             status_manager.get_mood_retention(),
-            mood_reason,
+            mood_reason,  # en_us / zh_tw 文案仍保留原因占位，多传的参数会被忽略
         )
 
         tiredness = round(moonlark_main.sleep_controller.tiredness * 100)

@@ -9,7 +9,7 @@ prompt_group:
   user_profile_not_found: '暂无该成员的更多信息。'
   state: |
     当前状态：
-    心情：{} (情感强度: {}; 原因: {})
+    心情：{} (情感强度: {})
 
 note:
   system: |
