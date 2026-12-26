@@ -20,9 +20,12 @@ import json
 from nonebot import on_command
 from nonebot.log import logger
 from nonebot.adapters import Bot, Event, Message
+from nonebot.adapters.qq import Bot as QQBot
 from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
+from nonebot_plugin_alconna import Button, UniMessage
 from nonebot_plugin_larkutils import get_group_id, get_user_id, is_superuser
+from nonebot_plugin_larkutils.command import get_command_prefix
 from nonebot_plugin_larkutils.user import private_message
 from nonebot_plugin_orm import async_scoped_session
 
@@ -59,10 +62,23 @@ from ..utils.provider import (
     set_global_model_provider,
     set_session_model_provider,
 )
+from ..utils.setting import (
+    GROUP_SETTINGS,
+    PRIVATE_SETTINGS,
+    SETTING_OPTIONS,
+    build_cmd_input,
+    build_setting_option_command,
+    is_group_manager,
+)
 from ..utils.timing_stats import timing_stats_manager
 
-PRIVATE_CHAT_COMMANDS = ("switch", "on", "off", "reset", "model", "stream")
+PRIVATE_CHAT_COMMANDS = ("switch", "on", "off", "reset", "model", "stream", "setting")
 GROUP_ONLY_CHAT_COMMANDS = ("enhance", "admin", "announcement", "announce", "announcements", "notice")
+
+
+def get_keyboard_row(button_count: int) -> int | None:
+    """按钮过多时分两行排布，避免 QQ 官方截断标签；3 个及以下交给适配器默认处理。"""
+    return (button_count + 1) // 2 if button_count > 3 else None
 
 
 async def resolve_session_name(session_id: str) -> str:
@@ -137,6 +153,51 @@ class CommandHandler:
         else:
             await self.handle_on()
 
+    async def get_setting_permission(self) -> bool:
+        """当前用户能否调整会话设置：私聊始终可以，群聊仅管理员或群主。"""
+        if self.is_private_chat:
+            return True
+        return await is_group_manager(self.bot, self.event)
+
+    async def require_setting_permission(self) -> None:
+        if not await self.get_setting_permission():
+            await lang.finish("command.setting.no_permission", self.user_id)
+
+    async def get_permission_text(self, manageable: bool) -> str:
+        if self.is_private_chat:
+            key = "command.setting.permission_private"
+        elif manageable:
+            key = "command.setting.permission_admin"
+        else:
+            key = "command.setting.permission_member"
+        return await lang.text(key, self.user_id)
+
+    def get_setting_keys(self) -> tuple[str, ...]:
+        return PRIVATE_SETTINGS if self.is_private_chat else GROUP_SETTINGS
+
+    def get_setting_value(self, key: str) -> str:
+        if key == "switch":
+            return "on" if self.is_group_enabled() else "off"
+        if key == "mode":
+            # 新建但尚未落库的 ChatGroup 不会带上列默认值，这里回退到默认模式
+            return self.group_config.interaction_mode or "standard"
+        if key == "enhance":
+            return "on" if self.group_config.enhance else "off"
+        if key == "stream":
+            enabled = self.private_config is not None and bool(self.private_config.stream)
+            return "on" if enabled else "off"
+        if key == "gal_mode":
+            enabled = self.private_config is not None and bool(self.private_config.gal_mode)
+            return "on" if enabled else "off"
+        raise KeyError(key)
+
+    async def get_setting_option_show(self, key: str, option: str) -> str:
+        if key == "mode":
+            name = await lang.text(f"command.mode.name.{option}", self.user_id)
+        else:
+            name = await lang.text(f"command.setting.option_{option}", self.user_id)
+        return f"{option}（{name}）"
+
     async def merge_group_config(self) -> None:
         await self.session.merge(self.group_config)
         await self.session.commit()
@@ -145,6 +206,7 @@ class CommandHandler:
         if self.is_private_chat:
             await self.handle_private_switch(False)
             return
+        await self.require_setting_permission()
         self.group_config.enabled = False
         await self.merge_group_config()
         await group_disable(self.group_id)
@@ -154,6 +216,7 @@ class CommandHandler:
         if self.is_private_chat:
             await self.handle_private_switch(True)
             return
+        await self.require_setting_permission()
         self.group_config.enabled = True
         await self.merge_group_config()
         await lang.finish("command.switch.enabled", self.user_id)
@@ -463,6 +526,7 @@ class CommandHandler:
         mode = self.argv[1]
         if mode not in ("passionate", "standard", "silent"):
             await lang.finish("command.no_argv", self.user_id)
+        await self.require_setting_permission()
         mode_name = await lang.text(f"command.mode.name.{mode}", self.user_id)
         if mode == self.group_config.interaction_mode:
             await lang.finish("command.mode.unchanged", self.user_id, mode_name)
@@ -605,6 +669,7 @@ class CommandHandler:
         if action not in ("on", "off"):
             key = "command.enhance.current_on" if self.group_config.enhance else "command.enhance.current_off"
             await lang.finish(key, self.user_id)
+        await self.require_setting_permission()
         enabled = action == "on"
         self.group_config.enhance = enabled
         await self.merge_group_config()
@@ -613,6 +678,175 @@ class CommandHandler:
         if enabled and provider != "openai":
             await lang.finish("command.enhance.enabled_provider_warning", self.user_id, provider)
         await lang.finish("command.enhance.enabled" if enabled else "command.enhance.disabled", self.user_id)
+
+    async def send_qq_markdown(self, markdown: str, buttons: list[Button] | None = None) -> None:
+        message = UniMessage().style(markdown, "markdown")
+        if buttons:
+            message = message.keyboard(*buttons, row=get_keyboard_row(len(buttons)))
+        await message.send(target=self.event, bot=self.bot)
+
+    async def handle_overview(self) -> None:
+        """直接发送 chat 时展示开关状态、权限检查结果与常用用法的按钮。"""
+        manageable = await self.get_setting_permission()
+        status = await lang.text(
+            "command.overview.status_on" if self.is_group_enabled() else "command.overview.status_off",
+            self.user_id,
+        )
+        permission = await lang.text(
+            "command.setting.permission_label",
+            self.user_id,
+            await self.get_permission_text(manageable),
+        )
+        if isinstance(self.bot, QQBot):
+            markdown = "\n\n".join(
+                [
+                    await lang.text("command.overview.title_md", self.user_id),
+                    await lang.text("command.overview.status", self.user_id, status),
+                    permission,
+                    await lang.text("command.overview.footer_md", self.user_id),
+                ],
+            )
+            await self.send_qq_markdown(markdown, await self.build_overview_buttons())
+            await self.matcher.finish()
+            return
+        text = "\n".join(
+            [
+                await lang.text("command.overview.title", self.user_id),
+                await lang.text("command.overview.status", self.user_id, status),
+                permission,
+                await lang.text("command.overview.footer", self.user_id),
+            ],
+        )
+        await self.matcher.finish(text)
+
+    async def build_overview_buttons(self) -> list[Button]:
+        prefix = get_command_prefix()
+        buttons = [
+            Button(
+                "enter",
+                await lang.text("command.overview.button_setting", self.user_id),
+                text=f"{prefix}chat setting",
+            ),
+            Button(
+                "enter",
+                await lang.text("command.overview.button_switch", self.user_id),
+                text=f"{prefix}chat switch",
+            ),
+        ]
+        if not self.is_private_chat:
+            buttons.append(
+                Button(
+                    "enter",
+                    await lang.text("command.overview.button_mode", self.user_id),
+                    text=f"{prefix}chat setting mode",
+                ),
+            )
+        buttons.extend(
+            [
+                Button(
+                    "enter",
+                    await lang.text("command.overview.button_reset", self.user_id),
+                    text=f"{prefix}chat reset",
+                ),
+                Button(
+                    "enter",
+                    await lang.text("command.overview.button_help", self.user_id),
+                    text=f"{prefix}help chat",
+                ),
+            ],
+        )
+        return buttons
+
+    async def build_settings_markdown(self, keys: tuple[str, ...], manageable: bool) -> str:
+        permission = await lang.text(
+            "command.setting.permission_label",
+            self.user_id,
+            await self.get_permission_text(manageable),
+        )
+        lines = [await lang.text("command.setting.title_md", self.user_id, permission), ""]
+        for key in keys:
+            label = await lang.text(f"command.setting.{key}", self.user_id)
+            value = self.get_setting_value(key)
+            content = build_cmd_input(f"{get_command_prefix()}chat setting {key}", value) if manageable else value
+            lines.append(await lang.text("command.setting.item_md", self.user_id, label, content))
+        if manageable:
+            lines.extend(["", await lang.text("command.setting.footer_md", self.user_id)])
+        return "\n".join(lines)
+
+    async def build_settings_text(self, keys: tuple[str, ...], manageable: bool) -> str:
+        lines = [
+            await lang.text("command.setting.title", self.user_id),
+            await lang.text(
+                "command.setting.permission_label",
+                self.user_id,
+                await self.get_permission_text(manageable),
+            ),
+        ]
+        for key in keys:
+            label = await lang.text(f"command.setting.{key}", self.user_id)
+            lines.append(await lang.text("command.setting.item", self.user_id, label, self.get_setting_value(key)))
+        if manageable:
+            lines.append(await lang.text("command.setting.footer", self.user_id))
+        return "\n".join(lines)
+
+    async def build_setting_detail_markdown(self, key: str, label: str, current: str) -> str:
+        lines = [
+            await lang.text("command.setting.detail.title_md", self.user_id, label, current),
+            "",
+            await lang.text("command.setting.detail.hint_md", self.user_id),
+        ]
+        for option in SETTING_OPTIONS[key]:
+            show = await self.get_setting_option_show(key, option)
+            if option == current:
+                show += await lang.text("command.setting.detail.current_mark", self.user_id)
+            command = f"{get_command_prefix()}{build_setting_option_command(key, option)}"
+            lines.append(
+                await lang.text("command.setting.detail.option_md", self.user_id, build_cmd_input(command, show)),
+            )
+        lines.extend(["", await lang.text("command.setting.detail.back_md", self.user_id)])
+        return "\n".join(lines)
+
+    async def build_setting_detail_text(self, key: str, label: str, current: str) -> str:
+        lines = [
+            await lang.text("command.setting.detail.title", self.user_id, label),
+            await lang.text("command.setting.detail.current", self.user_id, current),
+            await lang.text("command.setting.detail.hint", self.user_id),
+        ]
+        for option in SETTING_OPTIONS[key]:
+            show = await self.get_setting_option_show(key, option)
+            if option == current:
+                show += await lang.text("command.setting.detail.current_mark", self.user_id)
+            command = f"{get_command_prefix()}{build_setting_option_command(key, option)}"
+            lines.append(await lang.text("command.setting.detail.option", self.user_id, show, command))
+        lines.append(await lang.text("command.setting.detail.back", self.user_id))
+        return "\n".join(lines)
+
+    async def handle_setting(self) -> None:
+        """查看当前会话的设置列表，或进入某一项的选择向导。"""
+        keys = self.get_setting_keys()
+        if len(self.argv) > 1 and self.argv[1].strip():
+            await self.handle_setting_detail(self.argv[1].strip(), keys)
+            return
+        manageable = await self.get_setting_permission()
+        if isinstance(self.bot, QQBot):
+            markdown = await self.build_settings_markdown(keys, manageable)
+            await self.send_qq_markdown(markdown)
+            await self.matcher.finish()
+            return
+        await self.matcher.finish(await self.build_settings_text(keys, manageable))
+
+    async def handle_setting_detail(self, key: str, keys: tuple[str, ...]) -> None:
+        if key not in keys:
+            await lang.finish("command.setting.invalid", self.user_id, key, "、".join(keys))
+        await self.require_setting_permission()
+        label = await lang.text(f"command.setting.{key}", self.user_id)
+        current = self.get_setting_value(key)
+        if isinstance(self.bot, QQBot):
+            markdown = await self.build_setting_detail_markdown(key, label, current)
+            await self.send_qq_markdown(markdown)
+            await self.matcher.finish()
+            return
+        await self.matcher.finish(await self.build_setting_detail_text(key, label, current))
 
     async def handle_compact(self) -> None:
         """处理 compact 命令：分析待定笔记并重置消息队列"""
@@ -657,7 +891,8 @@ class CommandHandler:
 
     async def handle(self) -> None:
         if not self.argv or not self.argv[0]:
-            await lang.finish("command.no_argv", self.user_id)
+            await self.handle_overview()
+            return
         if (
             self.is_private_chat
             and self.argv[0] not in PRIVATE_CHAT_COMMANDS
@@ -701,6 +936,8 @@ class CommandHandler:
                 await self.handle_admin()
             case "announcement" | "announce" | "announcements" | "notice":
                 await self.handle_announcement()
+            case "setting":
+                await self.handle_setting()
             case "compact":
                 await self.handle_compact()
             case "review-all":

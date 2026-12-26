@@ -305,6 +305,7 @@ async def test_enhance_command_persists_switch(monkeypatch: pytest.MonkeyPatch) 
 
     calls = _patch_finish(monkeypatch)
     monkeypatch.setattr(chat, "get_model_provider", AsyncMock(return_value="openai"))
+    monkeypatch.setattr(chat, "is_group_manager", AsyncMock(return_value=True))
 
     handler = _make_handler("enhance on")
     handler.is_private_chat = False
@@ -329,6 +330,26 @@ async def test_enhance_command_persists_switch(monkeypatch: pytest.MonkeyPatch) 
     assert handler.group_config.enhance is False
     handler.merge_group_config.assert_awaited_once()
     assert calls[-1] == ("command.enhance.disabled", ())
+
+
+async def test_enhance_command_requires_group_manager(monkeypatch: pytest.MonkeyPatch) -> None:
+    """普通群员不能调整回复增强，返回权限不足且不写库"""
+    from nonebot_plugin_chat.matcher import chat
+
+    calls = _patch_finish(monkeypatch)
+    monkeypatch.setattr(chat, "is_group_manager", AsyncMock(return_value=False))
+
+    handler = _make_handler("enhance on")
+    handler.is_private_chat = False
+    handler.group_config = SimpleNamespace(enhance=False)
+    handler.merge_group_config = AsyncMock()
+
+    with pytest.raises(_FinishedError):
+        await handler.handle_enhance()
+
+    assert handler.group_config.enhance is False
+    handler.merge_group_config.assert_not_awaited()
+    assert calls == [("command.setting.no_permission", ())]
 
 
 async def test_enhance_command_reports_current_state_without_argument(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -364,6 +385,7 @@ async def test_enhance_command_warns_when_provider_is_not_openai(monkeypatch: py
 
     calls = _patch_finish(monkeypatch)
     monkeypatch.setattr(chat, "get_model_provider", AsyncMock(return_value="gemini"))
+    monkeypatch.setattr(chat, "is_group_manager", AsyncMock(return_value=True))
 
     handler = _make_handler("enhance on")
     handler.is_private_chat = False
