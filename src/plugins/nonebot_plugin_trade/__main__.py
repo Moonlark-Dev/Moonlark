@@ -51,7 +51,7 @@ trade = on_alconna(
         Subcommand("buy", Args["amount?", str, ""]),
         Subcommand("sell", Args["amount?", str, ""]),
         Subcommand("history"),
-        Subcommand("rank", alias=["ranking"]),
+        Subcommand("rank", Args["order?", str, ""], alias=["ranking"]),
     ),
 )
 patch_matcher(trade)
@@ -186,8 +186,12 @@ def build_trade_web_url(base_url: str, code: str) -> str:
 # QQ 官方适配器把「没有 row 参数的 Keyboard 段」当作一行按钮，所以每行单独 append 一个 Keyboard 段，
 # 而不是把全部按钮塞进一段再用 row 平均分行——两者渲染出来的行分组并不一样。
 # 每行最多 3 个按钮，避免按钮标签被截断。
-async def build_trade_keyboard(user_id: str, web_url: Optional[str] = None) -> list[list[Button]]:
-    """交易面板键盘（3 行；私聊附带网页链接时追加第 4 行）"""
+async def build_trade_keyboard(
+    user_id: str,
+    web_url: Optional[str] = None,
+    include_help: bool = False,
+) -> list[list[Button]]:
+    """交易面板键盘（3 行；查看全部指令与网页链接各自追加一行）"""
     prefix = get_command_prefix()
     rows = [
         [
@@ -206,6 +210,10 @@ async def build_trade_keyboard(user_id: str, web_url: Optional[str] = None) -> l
             Button("enter", await lang.text("button.rank", user_id), text=f"{prefix}trade rank"),
         ],
     ]
+    if include_help:
+        # 交易面板是功能入口，放一个查看全部指令的按钮方便从炒股面板直接跳去帮助列表；
+        # 买入/卖出结果等消息不附带，避免每条交易回执都多一个无关按钮。
+        rows.append([Button("enter", await lang.text("button.all_commands", user_id), text=f"{prefix}help")])
     if web_url:
         rows.append([Button("link", await lang.text("button.open_web", user_id), url=web_url)])
     return rows
@@ -338,7 +346,12 @@ async def send_panel(
                 text = f"{text}\n\n{await create_image_markdown(chart, bot)}"
             except Exception:
                 logger.exception("发送 K 线图失败，回退到文本消息")
-        await send_trade_keyboard(bot, event, text, await build_trade_keyboard(user_id, web_url=web_url))
+        await send_trade_keyboard(
+            bot,
+            event,
+            text,
+            await build_trade_keyboard(user_id, web_url=web_url, include_help=True),
+        )
         return
 
     try:
@@ -397,11 +410,29 @@ def _rank_label(rank: int) -> str:
     return f"{medal} {rank}." if medal else f"{rank}."
 
 
+def _parse_rank_order(order: str) -> Optional[bool]:
+    """解析 ``trade rank`` 的排序参数：空为默认从高到低，reverse/r 为从低到高
+
+    返回 ``None`` 表示参数无法识别，由调用方提示用法。
+    """
+    normalized = order.strip().lower()
+    if not normalized:
+        return False
+    if normalized in {"reverse", "r"}:
+        return True
+    return None
+
+
 def _rate_text(entry: RankingEntry) -> str:
     return f"{_fmt_signed(entry.return_rate * 100)}%"
 
 
-async def build_rank_text(user_id: str, entries: list[RankingEntry], nicknames: Mapping[str, str]) -> str:
+async def build_rank_text(
+    user_id: str,
+    entries: list[RankingEntry],
+    nicknames: Mapping[str, str],
+    reverse: bool = False,
+) -> str:
     """构建收益排行榜文本：只展示前若干名，并附带发起者自己的排名"""
     if not entries:
         return await lang.text("rank.empty", user_id)
@@ -421,7 +452,7 @@ async def build_rank_text(user_id: str, entries: list[RankingEntry], nicknames: 
         for entry in visible
     ]
     blocks = [
-        await lang.text("rank.title", user_id),
+        await lang.text("rank.title_reverse" if reverse else "rank.title", user_id),
         await lang.text("rank.metric", user_id),
         "\n".join(lines),
     ]
@@ -433,7 +464,7 @@ async def build_rank_text(user_id: str, entries: list[RankingEntry], nicknames: 
     else:
         blocks.append(
             await lang.text(
-                "rank.me",
+                "rank.me_reverse" if reverse else "rank.me",
                 user_id,
                 rank=me.rank,
                 rate=_rate_text(me),
@@ -445,7 +476,13 @@ async def build_rank_text(user_id: str, entries: list[RankingEntry], nicknames: 
     return "\n".join(blocks)
 
 
-async def send_rank_text(bot: Bot, event: Event, user_id: str, entries: list[RankingEntry]) -> None:
+async def send_rank_text(
+    bot: Bot,
+    event: Event,
+    user_id: str,
+    entries: list[RankingEntry],
+    reverse: bool = False,
+) -> None:
     """取排行榜所需昵称（只取上榜者与发起者）并发送文本"""
     nicknames: dict[str, str] = {}
     for entry in entries[: max(1, config.trade_rank_size)]:
@@ -453,7 +490,7 @@ async def send_rank_text(bot: Bot, event: Event, user_id: str, entries: list[Ran
     me = next((entry for entry in entries if entry.user_id == user_id), None)
     if me is not None and me.user_id not in nicknames:
         nicknames[me.user_id] = (await get_user(me.user_id)).get_nickname()
-    text = await build_rank_text(user_id, entries, nicknames)
+    text = await build_rank_text(user_id, entries, nicknames, reverse)
     if isinstance(bot, QQBot):
         await send_trade_keyboard(bot, event, text, await build_rank_keyboard(user_id))
         return
@@ -527,6 +564,7 @@ async def send_rank_image(
     user_id: str,
     entries: list[RankingEntry],
     image: bytes,
+    reverse: bool = False,
 ) -> None:
     """发送 ranking 插件绘制的排行榜：QQ 官方用 markdown 图床，其它适配器直接发图"""
     if isinstance(bot, QQBot):
@@ -534,7 +572,7 @@ async def send_rank_image(
             text = await create_image_markdown(image, bot)
         except Exception:
             logger.exception("上传收益排行榜图片失败，回退到文本消息")
-            await send_rank_text(bot, event, user_id, entries)
+            await send_rank_text(bot, event, user_id, entries, reverse)
             return
         await send_trade_keyboard(bot, event, text, await build_rank_keyboard(user_id))
         return
@@ -542,19 +580,22 @@ async def send_rank_image(
         await UniMessage().image(raw=image).send(target=event, bot=bot)
     except Exception:
         logger.exception("发送收益排行榜图片失败，回退到文本消息")
-        await send_rank_text(bot, event, user_id, entries)
+        await send_rank_text(bot, event, user_id, entries, reverse)
         return
     await trade.finish()
 
 
 @trade.assign("rank")
-async def handle_trade_rank(bot: Bot, event: Event, user_id: str = get_user_id()) -> None:
-    entries = await load_ranking_entries()
-    image = await render_ranking_image(entries, user_id)
+async def handle_trade_rank(bot: Bot, event: Event, order: str, user_id: str = get_user_id()) -> None:
+    reverse = _parse_rank_order(order)
+    if reverse is None:
+        await lang.finish("error.usage_rank", user_id)
+    entries = await load_ranking_entries(reverse)
+    image = await render_ranking_image(entries, user_id, reverse)
     if image is None:
-        await send_rank_text(bot, event, user_id, entries)
+        await send_rank_text(bot, event, user_id, entries, reverse)
         return
-    await send_rank_image(bot, event, user_id, entries, image)
+    await send_rank_image(bot, event, user_id, entries, image, reverse)
 
 
 @trade.assign("buy")
