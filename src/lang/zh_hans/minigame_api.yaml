@@ -10,3 +10,5 @@ help:
   dt: 查看 Moonlark 中游玩玩法的用户的排名
   u1: minigame-rank
 gain: '通过小游戏获得了 {}vi!'
+gain_capped: '今日小游戏收益已达上限（{}vi），本次不再获得 VimCoin。'
+gain_partial: '通过小游戏获得了 {}vi（今日小游戏收益已达 {}vi 上限）'

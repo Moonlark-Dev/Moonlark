@@ -14,12 +14,12 @@
 #  You should have received a copy of the GNU Affero General Public License
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 # ##############################################################################
-import math
+
+from datetime import date
 
 from nonebot_plugin_orm import Model
-from sqlalchemy.orm import mapped_column, Mapped
-from sqlalchemy import String
-from pydantic import BaseModel
+from sqlalchemy import Date, Float, String
+from sqlalchemy.orm import Mapped, mapped_column
 
 
 class UserGameData(Model):
@@ -29,3 +29,13 @@ class UserGameData(Model):
     total_points: Mapped[int] = mapped_column(default=0)
     play_seconds: Mapped[int] = mapped_column(default=0)
     success_count: Mapped[int] = mapped_column(default=0)
+
+
+class MiniGameDailyReward(Model):
+    """按天累计的小游戏 VimCoin 收益，用于执行每日收益上限。"""
+
+    __tablename__ = "nonebot_plugin_minigame_api_dailyreward"
+
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    amount: Mapped[float] = mapped_column(Float(), default=0.0)

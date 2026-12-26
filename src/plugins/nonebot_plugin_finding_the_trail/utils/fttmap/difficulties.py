@@ -71,3 +71,13 @@ DIFFICULTIES = {
         "points": 100,
     },
 }
+
+
+# 各难度的 VimCoin 奖励倍率。基础积分已经随难度（points）与路线长度变化，
+# 这里再给高难度一点额外倍率，让「挑战困难地图」比反复刷简单地图更划算。
+REWARD_RATES = {"easy": 1.0, "normal": 1.5, "hard": 2.0}
+
+
+def get_reward_rate(difficulty_name: str) -> float:
+    """返回某个难度对应的 VimCoin 奖励倍率"""
+    return REWARD_RATES.get(difficulty_name, 1.0)

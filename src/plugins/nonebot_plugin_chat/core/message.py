@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from nonebot.log import logger
 from nonebot_plugin_openai import generate_message
-from nonebot_plugin_openai.types import Message as OpenAIMessage
+from nonebot_plugin_openai.types import AsyncFunction, Message as OpenAIMessage
 from nonebot_plugin_openai.utils.chat import MessageFetcher
 
 from nonebot_plugin_chat.enums import FetchStatus
@@ -21,6 +21,27 @@ if TYPE_CHECKING:
 
 # 判定「需要回复但没发消息」时，最多提示模型补发的次数
 MAX_REPLY_REMINDERS = 2
+# 记忆整理轮次中唯一可执行的工具：请求里仍携带完整工具定义（保持前缀缓存命中），
+# 非笔记工具在调用时返回拒绝结果而不是从工具列表里删除。
+MEMORY_ROUND_ALLOWED_TOOLS = frozenset({"push_note", "remove_note", "apply_pending_note"})
+
+
+def restrict_memory_round_functions(functions: list[AsyncFunction]) -> list[AsyncFunction]:
+    """把非笔记工具替换为拒绝执行的占位实现，但保留原来的工具名与参数定义"""
+    restricted: list[AsyncFunction] = []
+    for function in functions:
+        original = function["func"]
+        tool_name = original.__name__
+        if tool_name in MEMORY_ROUND_ALLOWED_TOOLS:
+            restricted.append(function)
+            continue
+
+        async def _denied(*_args: Any, _tool_name: str = tool_name, **_kwargs: Any) -> str:
+            return f"记忆整理轮次只能使用笔记相关工具，不能使用 {_tool_name}。"
+
+        _denied.__name__ = tool_name
+        restricted.append({**function, "func": _denied})
+    return restricted
 
 
 class MessageQueue:
@@ -109,6 +130,52 @@ class MessageQueue:
         fetcher.session.set_custom_trace_id(self.context.thread_id)
         return fetcher
 
+    async def run_memory_round(self, event_text: str) -> bool:
+        """以「另一个 session 副本」的方式跑一轮只整理笔记的请求
+
+        使用当前上下文与完全相同的 system prompt / 工具定义，保证请求前缀能命中
+        模型缓存；请求本身不写回 chat context、不进入消息队列，也不触碰任何回复
+        触发相关状态（triggered_reply、accumulated_text_length、Token 桶、连续回复
+        计数、mood / 好感度判定等）。非笔记工具在调用时被拒绝，但工具定义保持不变。
+
+        Returns:
+            请求是否正常结束（失败时不清理待定笔记，等待下一次触发再试）
+        """
+        async with self.fetcher_lock:
+            messages = await self.context.build_openai_messages()
+            messages.append(generate_message(event_text, "user"))
+            functions = restrict_memory_round_functions(await self.processor.tool_manager.select_tools("group"))
+            provider = await get_model_provider(self.processor.session.session_id)
+            try:
+                if provider == "gemini":
+                    from nonebot_plugin_gemini.utils.chat import MessageFetcher as GeminiMessageFetcher
+
+                    fetcher: Any = await GeminiMessageFetcher.create(
+                        messages,
+                        False,
+                        identify="Chat",
+                        functions=functions,
+                        reasoning_effort="medium",
+                    )
+                else:
+                    fetcher = await MessageFetcher.create(
+                        messages,
+                        False,
+                        identify="Chat",
+                        functions=functions,
+                        reasoning_effort="medium",
+                    )
+                fetcher.session.set_custom_trace_id(f"{self.context.thread_id}:memory")
+                async for _ in fetcher.fetch_message_stream():
+                    pass
+            except Exception as e:
+                logger.exception(f"[PendingNotes] 会话 {self.processor.session.session_id} 记忆整理请求失败: {e}")
+                return False
+        # 这一轮同样是一次发往 provider 的请求，刷新前缀缓存的有效时间，
+        # 避免下一次真正回复时因为「距上次请求太久」而提前做滑动窗口清理。
+        self.context.record_request_time()
+        return True
+
     async def stop_fetcher(self) -> None:
         # 主动停止或上下文锁定超时：缓存中的消息与备选回复都不再补发
         gal_mode = getattr(self.processor, "gal_mode", None)
@@ -169,12 +236,14 @@ class MessageQueue:
                 logger.info(f"Reply fetcher ended with status: {status.name}")
             finally:
                 self.processor.important_turn_quota = False
+            stream_suggestions: list[str] = []
             if gal_round and gal_mode is not None:
-                # 本轮结束后才生成备选回复并发出缓存中的最后一条消息
-                await gal_mode.finish_round()
+                # 本轮结束后才生成备选回复；流式发送时交给最后一条流式消息附带
+                stream_suggestions = await gal_mode.finish_round()
             if stream_round and stream_mode is not None:
-                # 收尾尚未结束的流式消息（正常路径下已在 finish_reason 分片收尾）
-                await stream_mode.finish_round()
+                # 收尾尚未结束的流式消息（正常路径下已在 finish_reason 分片收尾；
+                # 开启备选回复时最后一条的结束片在这里携带自动建议）
+                await stream_mode.finish_round(stream_suggestions)
 
         if self.continuous_response and self.processor.session.get_session_type() == "group":
             self.continuous_response = False
@@ -324,6 +393,10 @@ class MessageQueue:
         return await self.context.push_assistant_message(
             content, data=data, tool_calls=tool_calls, display_only=display_only
         )
+
+    async def remove_sent_message(self, message_id: str) -> bool:
+        """从会话展示记录中删除一条自己发送过的消息（撤回时使用）"""
+        return await self.context.remove_display_message(message_id)
 
     async def append_user_message_with_data(
         self,
