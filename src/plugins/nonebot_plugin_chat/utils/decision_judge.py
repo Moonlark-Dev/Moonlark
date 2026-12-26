@@ -267,6 +267,7 @@ async def evaluate_reply(
             lang_ref("reply.mood_intensity.instructions"),
             criteria=[lang_ref(f"reply.mood_intensity.criteria.{i}") for i in range(MOOD_INTENSITY_LEVELS)],
         ),
+        # 所有会话（含私聊）都判定兴趣度：群聊用于触发概率，私聊只用于困倦度浮动
         "interest": score(
             lang_ref("reply.interest.instructions"),
             criteria=[lang_ref(f"reply.interest.criteria.{i}") for i in range(INTEREST_LEVELS)],
@@ -369,6 +370,10 @@ async def apply_reply_evaluation(processor: "MessageProcessor", evaluation: Repl
 
     if evaluation.interest is not None:
         session.set_interest(evaluation.interest)
+        # 每轮回复结束后按兴趣度浮动困倦度（私聊的 interest 不影响触发概率）
+        from ..core.ego.moonlark_main import moonlark_main
+
+        await moonlark_main.sleep_controller.handle_interest_reply(session, evaluation.interest)
         logger.debug(f"[DecisionJudge:{session.session_id}] Cached interest: {evaluation.interest:.2f}")
 
     if evaluation.favor_changed:
