@@ -17,6 +17,10 @@ from nonebot_plugin_items.base.stack import ItemStack
 from ..models import Bag
 from typing import Any
 
+# special:fav 物品的默认换算：1 个 = 1 点展示好感度（内部值 0.001）。
+# 旧默认 100 会让 1 个物品变成 +10 展示值，和「1 点 = 一次日常互动」的量级对不上。
+FAV_SPECIAL_ITEM_MULTIPLE = 1000
+
 
 async def give_special_item(user_id: str, name: str, count: int, data: dict[str, Any]) -> None:
     user = await get_user(user_id, writable=True)
@@ -26,7 +30,7 @@ async def give_special_item(user_id: str, name: str, count: int, data: dict[str,
         case "vimcoin":
             await user.add_vimcoin(count)
         case "fav":
-            await user.add_fav(count / data.get("multiple", 100))
+            await user.add_fav(count / data.get("multiple", FAV_SPECIAL_ITEM_MULTIPLE))
         case _:
             raise ValueError(f"{name} is not a valid special item name")
 
