@@ -56,7 +56,6 @@ ACTION_ALIASES: dict[str, str] = {
     "要牌": "draw",
     "stand": "stand",
     "停牌": "stand",
-    "跳过": "stand",
     "deck": "deck",
     "牌堆": "deck",
     "查看牌堆": "deck",
@@ -73,6 +72,30 @@ ACTION_ALIASES: dict[str, str] = {
     "状态": "status",
     "房间": "status",
     "查看房间": "status",
+    "shop": "shop",
+    "商店": "shop",
+    "巫术商店": "shop",
+    "buy": "buy",
+    "购买": "buy",
+    "买": "buy",
+    "refresh": "refresh",
+    "刷新": "refresh",
+    "刷新商店": "refresh",
+    "done": "done",
+    "finish": "done",
+    "完成": "done",
+    "完成购物": "done",
+    "pick": "pick",
+    "选": "pick",
+    "选择": "pick",
+    "skip": "skip",
+    "跳过": "skip",
+    "discard": "discard",
+    "丢弃": "discard",
+    "弃牌": "discard",
+    "keep": "keep",
+    "保留": "keep",
+    "留下": "keep",
 }
 
 OUTCOME_ERROR_KEYS = {
@@ -81,6 +104,7 @@ OUTCOME_ERROR_KEYS = {
     "inactive": "error.inactive_player",
     "auto": "error.auto_decided",
     "closed": "error.closed_for_turn",
+    "shopping": "error.shop_playing",
 }
 
 ON_WORDS = {"on", "开", "开启", "true", "1", "enable", "enabled"}
@@ -90,6 +114,20 @@ REMOVE_WORDS = {"remove", "remove-bot", "delete", "del", "删除", "删"}
 PLAYERS_WORDS = {"players", "player", "max-players", "人数", "人数限制", "人数上限"}
 CAP_WORDS = {"cap", "point-cap", "limit", "上限", "点数上限", "点数"}
 HP_WORDS = {"hp", "life", "生命", "初始生命", "生命值", "初始生命值"}
+ROGUELIKE_WORDS = {"roguelike", "rl", "witch", "magic", "巫术", "巫术模式", "祝福", "肉鸽"}
+
+SHOP_ERROR_KEYS = {
+    "not_shopping": "error.not_shopping",
+    "shop_done": "error.shop_done",
+    "pending": "error.shop_pending",
+    "bad_index": "error.bad_index",
+    "sold": "error.offer_sold",
+    "slots_full": "error.slots_full",
+    "owned": "error.owned_blessing",
+    "no_gold": "error.no_gold",
+    "no_cards": "error.no_cards",
+    "no_pending": "error.no_pending",
+}
 
 
 def extract_words(result: Arparma) -> tuple[str, ...]:
@@ -173,7 +211,11 @@ async def handle_status(
         await lang.finish("error.no_room", user_id)
     room.update_event(event, bot)
     if room.status == "playing":
-        await messages.send_panel(room)
+        player = room.get_player(user_id)
+        if room.shop_active and player is not None and player.roguelike.shop is not None:
+            await messages.send_shop(room, player)
+        else:
+            await messages.send_panel(room)
     else:
         await messages.send_room_card(room, user_id)
     await blackjack.finish()
@@ -304,6 +346,19 @@ async def handle_setting(user_id: str, room: BlackjackRoom, rest: tuple[str, ...
     if len(rest) < 2:
         await lang.finish("setting.usage", user_id, *setting_usage_args())
     sub = rest[0].lower()
+    if sub in ROGUELIKE_WORDS:
+        word = rest[1].lower()
+        if word in ON_WORDS:
+            enabled = True
+        elif word in OFF_WORDS:
+            enabled = False
+        else:
+            await lang.finish("error.roguelike_usage", user_id)
+        room.roguelike_enabled = enabled
+        state_text = await lang.text("room.roguelike_on" if enabled else "room.roguelike_off", user_id)
+        header = await lang.text("setting.roguelike_updated", user_id, state_text)
+        await messages.send_room_card(room, user_id, header)
+        await blackjack.finish()
     value = parse_int(rest[1])
     if value is None:
         await lang.finish("error.invalid_value", user_id)
@@ -344,6 +399,79 @@ async def handle_setting(user_id: str, room: BlackjackRoom, rest: tuple[str, ...
         await lang.finish("setting.usage", user_id, *setting_usage_args())
     await messages.send_room_card(room, user_id, header)
     await blackjack.finish()
+
+
+async def _shop_finish_error(
+    room: BlackjackRoom,
+    user_id: str,
+    result: str,
+) -> None:
+    if result == "ok":
+        player = room.get_player(user_id)
+        if player is not None and player.roguelike.shop is not None:
+            await messages.send_shop(room, player)
+        await blackjack.finish()
+    if result in SHOP_ERROR_KEYS:
+        await lang.finish(SHOP_ERROR_KEYS[result], user_id)
+    await lang.finish("error.unknown_action", user_id)
+
+
+async def handle_shop_command(
+    user_id: str,
+    room: BlackjackRoom,
+    action: str,
+    rest: tuple[str, ...],
+) -> NoReturn:
+    if action == "shop":
+        player = room.get_player(user_id)
+        if player is None:
+            await lang.finish("error.not_in_room", user_id)
+        if room.status != "playing" or not room.shop_active or player.roguelike.shop is None:
+            await lang.finish("error.not_shopping", user_id)
+        await messages.send_shop(room, player)
+        await blackjack.finish()
+    if action == "refresh":
+        result = await room.shop_refresh(user_id)
+        await _shop_finish_error(room, user_id, result)
+    if action == "done":
+        result = await room.shop_done(user_id)
+        if result != "ok":
+            await lang.finish(SHOP_ERROR_KEYS.get(result, "error.unknown_action"), user_id)
+        await room.send_text(await lang.text("shop.done_notice", user_id))
+        await blackjack.finish()
+    if action == "skip":
+        result = await room.shop_skip(user_id)
+        await _shop_finish_error(room, user_id, result)
+    if action == "pick":
+        if not rest:
+            await lang.finish("error.shop_usage", user_id)
+        index = parse_int(rest[0])
+        if index is None:
+            await lang.finish("error.invalid_value", user_id)
+        result = await room.shop_pick(user_id, index - 1)
+        await _shop_finish_error(room, user_id, result)
+    if action == "buy":
+        if not rest:
+            await lang.finish("error.shop_usage", user_id)
+        index = parse_int(rest[0])
+        if index is None:
+            await lang.finish("error.invalid_value", user_id)
+        result = await room.shop_buy(user_id, index - 1)
+        await _shop_finish_error(room, user_id, result)
+    await lang.finish("error.unknown_action", user_id)
+
+
+async def handle_discard_choice(user_id: str, room: BlackjackRoom, discard: bool) -> NoReturn:
+    if room.status != "playing":
+        await lang.finish("error.not_playing", user_id)
+    result = await room.resolve_discard(user_id, discard)
+    if result == "ok":
+        await blackjack.finish()
+    if result == "no_pending":
+        await lang.finish("error.no_discard", user_id)
+    if result == "not_yours":
+        await lang.finish("error.not_yours_discard", user_id)
+    await lang.finish("error.unknown_action", user_id)
 
 
 async def handle_turn_action(user_id: str, room: BlackjackRoom, action: str) -> NoReturn:
@@ -407,4 +535,8 @@ async def _(
         await handle_turn_action(user_id, room, action)
     if action == "deck":
         await handle_deck(user_id, room)
+    if action in ("shop", "buy", "refresh", "done", "pick", "skip"):
+        await handle_shop_command(user_id, room, action, rest)
+    if action in ("discard", "keep"):
+        await handle_discard_choice(user_id, room, action == "discard")
     await lang.finish("error.unknown_action", user_id)

@@ -15,7 +15,7 @@ from typing import Optional, Sequence
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .cards import Card
+from .cards import ENCHANTMENT_MARKS, Card
 
 WIDTH = 920
 PADDING = 24
@@ -149,7 +149,11 @@ def _draw_card(
         draw.rounded_rectangle((x - 4, y - 4, x + width + 4, y + height + 4), radius=radius + 3, fill=GOLD)
     else:
         draw.rounded_rectangle((x + 2, y + 3, x + width + 2, y + height + 3), radius=radius, fill=(15, 23, 42))
-    draw.rounded_rectangle((x, y, x + width, y + height), radius=radius, fill=CARD_BG, outline=CARD_BORDER, width=1)
+    border = GOLD if card.enchantment else CARD_BORDER
+    border_width = 3 if card.enchantment else 1
+    draw.rounded_rectangle(
+        (x, y, x + width, y + height), radius=radius, fill=CARD_BG, outline=border, width=border_width
+    )
     color = RED_SUIT if card.suit in ("heart", "diamond") else BLACK_SUIT
     rank_font = _font(max(15, width // 4))
     draw.text((x + 6, y + 4), card.rank, font=rank_font, fill=color)
@@ -159,6 +163,26 @@ def _draw_card(
         card.suit,
         (x + (width - icon_size) // 2, y + (height - icon_size) // 2 + 6, icon_size, icon_size),
     )
+    if card.enchantment:
+        mark_font = _font(max(12, width // 5))
+        draw.rounded_rectangle(
+            (x + width - 22, y + 4, x + width - 4, y + 24),
+            radius=4,
+            fill=GOLD,
+        )
+        draw.text(
+            (x + width - 13, y + 14), ENCHANTMENT_MARKS[card.enchantment], font=mark_font, fill=BLACK_SUIT, anchor="mm"
+        )
+    if card.value_delta:
+        delta_font = _font(max(11, width // 6))
+        delta_text = f"{card.value_delta:+d}"
+        draw.text(
+            (x + width - 6, y + height - 6),
+            delta_text,
+            font=delta_font,
+            fill=RED_SUIT if card.value_delta < 0 else (22, 163, 74),
+            anchor="rd",
+        )
 
 
 def render_board(players: Sequence[RenderPlayer], title: str) -> bytes:

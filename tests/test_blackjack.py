@@ -263,6 +263,7 @@ async def test_room_multi_round_flow(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     decks = iter([round1, round2])
     room = BlackjackRoom("group-1", "u1", bot=object(), event=object())
+    room.roguelike_enabled = False
     room.initial_hp = 2
     room.deck_factory = lambda _rng: next(decks)
     room.add_player("u1", "nat-u1", "玩家一", auto_draw=False)
@@ -341,6 +342,7 @@ async def test_auto_draw_trait(monkeypatch: pytest.MonkeyPatch) -> None:
         ]
     )
     room = BlackjackRoom("group-2", "auto", bot=object(), event=object())
+    room.roguelike_enabled = False
     room.initial_hp = 1
     room.deck_factory = lambda _rng: deck
     room.add_player("auto", "nat-auto", "自动玩家", auto_draw=True)

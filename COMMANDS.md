@@ -11,7 +11,7 @@
 - `/bingo [列数] [行数] (开始创建宾果游戏)`
 ## `blackjack`: 21点
 
-群聊 2～8 人参与的多人 21 点：抽牌接近点数上限但不能爆牌，每轮结束后按是否爆牌与点数排名扣除生命值，活到最后的人获胜。
+群聊 2～8 人参与的多人 21 点：抽牌接近点数上限但不能爆牌，每轮结束后按是否爆牌与点数排名扣除生命值，活到最后的人获胜。默认开启巫术模式：每名玩家有独立的起始牌库，每轮结算后可用巫术金块在巫术商店购买巫术祝福、附术道具与牌包；房主可用 setting roguelike on|off 开关。
 - `/blackjack (查看玩法与操作说明)`
 - `/blackjack create (在当前群聊创建房间)`
 - `/blackjack join (加入当前群聊的房间)`
@@ -25,6 +25,14 @@
 - `/blackjack quit (退出房间；房主退出即解散)`
 - `/blackjack restart (游戏结束后再来一局)`
 - `/blackjack status (查看当前房间或牌桌)`
+- `/blackjack shop (查看自己的巫术商店)`
+- `/blackjack buy <序号> (在巫术商店购买商品)`
+- `/blackjack refresh (花费巫术金块刷新商店)`
+- `/blackjack done (完成本轮的巫术商店购物)`
+- `/blackjack pick <序号> (在商店中选择牌或效果)`
+- `/blackjack skip (跳过当前选择)`
+- `/blackjack discard / keep (丢弃或保留附术·回溯抽到的牌)`
+- `/blackjack setting roguelike <on|off> (房主开关巫术模式)`
 ## `boothill`: 波提欧
 
 模仿某被改造的联觉信标对文本进行过滤，仅支持简体中文。

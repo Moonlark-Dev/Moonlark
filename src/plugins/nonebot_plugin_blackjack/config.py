@@ -30,9 +30,23 @@ class Config(BaseModel):
     blackjack_winner_reward: float = 6.0
     # 结束后的房间闲置多久自动解散（秒）
     blackjack_ended_room_timeout: int = 300
-    # 预留肉鸽玩法的开关与占位配置（当前不实现具体内容）
-    blackjack_roguelike_enabled: bool = False
-    blackjack_roguelike_trait_shop_slots: int = 3
+    # 巫术模式（祝福 / 附术 / 道具 / 商店）的房间开关，默认开启
+    blackjack_roguelike_enabled: bool = True
+    # 每名玩家的起始牌库张数与每局最多占槽的祝福数量
+    blackjack_roguelike_start_deck_size: int = 10
+    blackjack_roguelike_max_blessings: int = 4
+    # 巫术商店：每轮提供的商品数量；首次商店只卖祝福
+    blackjack_roguelike_shop_offers: int = 4
+    blackjack_roguelike_first_shop_offers: int = 3
+    blackjack_roguelike_shop_blessings: int = 2
+    # 商店等待玩家操作 / 回溯选牌的超时（秒）
+    blackjack_roguelike_shop_timeout: int = 180
+    blackjack_roguelike_reversal_timeout: int = 30
+    # 刷新商店的价格与首购祝福 / 随机折扣
+    blackjack_roguelike_refresh_cost: int = 1
+    blackjack_roguelike_first_blessing_discount: float = 0.5
+    blackjack_roguelike_discount_chance: float = 0.35
+    blackjack_roguelike_discount_rate: float = 0.4
 
 
 config = get_plugin_config(Config)

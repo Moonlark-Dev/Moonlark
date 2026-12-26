@@ -12,7 +12,8 @@ from nonebot_plugin_alconna import Button, UniMessage
 from nonebot_plugin_larkutils import create_image_markdown, escape_cmd_input, escape_markdown
 from nonebot_plugin_larkutils.command import get_command_prefix
 
-from .cards import RANKS, SUIT_SYMBOLS, SUITS, Card, bust_probability, hand_value
+from .cards import RANKS, SUIT_SYMBOLS, SUITS, Card, bust_probability
+from . import roguelike
 from .config import config
 from .lang import lang
 from .render import RenderPlayer, render_board
@@ -40,6 +41,12 @@ OPERATIONS: tuple[tuple[str, str], ...] = (
     ("ops.set_cap", f"setting cap {config.blackjack_default_point_cap}"),
     ("ops.set_hp", f"setting hp {config.blackjack_default_initial_hp}"),
     ("ops.status", "status"),
+    ("ops.shop", "shop"),
+    ("ops.buy", "buy 1"),
+    ("ops.refresh", "refresh"),
+    ("ops.done", "done"),
+    ("ops.set_roguelike_on", "setting roguelike on"),
+    ("ops.set_roguelike_off", "setting roguelike off"),
     ("ops.help", "help"),
 )
 
@@ -201,6 +208,8 @@ async def _room_cmd_lines(room: "BlackjackRoom", user_id: str) -> list[str]:
         ("auto off", await lang.text("room.cmd_auto_off", user_id)),
         ("bot add", await lang.text("room.cmd_bot_add", user_id)),
         ("bot remove", await lang.text("room.cmd_bot_remove", user_id)),
+        ("setting roguelike on", await lang.text("room.cmd_roguelike_on", user_id)),
+        ("setting roguelike off", await lang.text("room.cmd_roguelike_off", user_id)),
     ]
     return [await _cmd_input_line(f"{prefix}{COMMAND} {suffix}", label, user_id) for suffix, label in entries]
 
@@ -227,6 +236,11 @@ async def build_room_markdown(room: "BlackjackRoom", user_id: str, header: str =
         await lang.text("room.setting_players", user_id, room.max_players),
         await lang.text("room.setting_cap", user_id, room.point_cap),
         await lang.text("room.setting_hp", user_id, room.initial_hp),
+        await lang.text(
+            "room.setting_roguelike",
+            user_id,
+            await lang.text("room.roguelike_on" if room.roguelike_enabled else "room.roguelike_off", user_id),
+        ),
     ]
     me = room.get_player(user_id)
     if me is not None:
@@ -261,6 +275,11 @@ async def build_room_plain(room: "BlackjackRoom", user_id: str, header: str = ""
         await lang.text("room.setting_players", user_id, room.max_players),
         await lang.text("room.setting_cap", user_id, room.point_cap),
         await lang.text("room.setting_hp", user_id, room.initial_hp),
+        await lang.text(
+            "room.setting_roguelike",
+            user_id,
+            await lang.text("room.roguelike_on" if room.roguelike_enabled else "room.roguelike_off", user_id),
+        ),
     ]
     me = room.get_player(user_id)
     if me is not None:
@@ -322,7 +341,6 @@ async def _collect_lines(
     mode: str = "panel",
 ) -> list[tuple["Player", str, list[Card], Optional[Card], int, str, str]]:
     rows = []
-    remaining = room.deck.remaining_cards()
     for player in room.players:
         if player.hp <= 0:
             continue
@@ -330,11 +348,20 @@ async def _collect_lines(
             continue
         new_card = highlight.get(player.user_id) if highlight else None
         cards = list(player.hand)
-        if new_card is not None and new_card in cards:
-            cards.remove(new_card)
-            cards.insert(0, new_card)
-        total = hand_value(player.hand, room.point_cap)
-        probability = 1.0 if player.busted else bust_probability(player.hand, remaining, room.point_cap)
+        if new_card is not None and any(item is new_card for item in cards):
+            cards = [new_card] + [item for item in cards if item is not new_card]
+        cap = room.effective_cap(player)
+        total = room.player_points(player)
+        probability = (
+            1.0
+            if player.busted
+            else bust_probability(
+                player.hand,
+                room.remaining_for(player),
+                cap,
+                room.effective_bonus(player),
+            )
+        )
         percent = await lang.text("value.percent", user_id, percent_value(probability))
         status = await _status_text(player, user_id, mode)
         cards_text = " ".join(card.label for card in cards)
@@ -345,6 +372,10 @@ async def _collect_lines(
 async def _render_players(room: "BlackjackRoom", user_id: str, rows: Sequence[tuple]) -> list[RenderPlayer]:
     rendered = []
     for player, status, cards, new_card, total, percent, _cards_text in rows:
+        total_line = await lang.text("render.total", user_id, total, room.effective_cap(player))
+        extra = room.effective_extra(player)
+        if extra:
+            total_line += await lang.text("render.extra", user_id, extra)
         rendered.append(
             RenderPlayer(
                 nickname=player.nickname,
@@ -352,7 +383,7 @@ async def _render_players(room: "BlackjackRoom", user_id: str, rows: Sequence[tu
                 status=status,
                 cards=tuple(cards),
                 new_card=new_card,
-                total_line=await lang.text("render.total", user_id, total, room.point_cap),
+                total_line=total_line,
                 bust_line=await lang.text("render.bust_rate", user_id, percent),
                 busted=player.busted,
             ),
@@ -364,6 +395,8 @@ async def _text_lines(room: "BlackjackRoom", user_id: str, rows: Sequence[tuple]
     plain_lines: list[str] = []
     markdown_lines: list[str] = []
     for player, status, _cards, _new_card, total, percent, cards_text in rows:
+        extra = room.effective_extra(player)
+        extra_text = await lang.text("panel.extra_suffix", user_id, extra) if extra else ""
         plain_lines.append(
             await lang.text(
                 "panel.hand_line_plain",
@@ -372,9 +405,10 @@ async def _text_lines(room: "BlackjackRoom", user_id: str, rows: Sequence[tuple]
                 player.hp,
                 status,
                 total,
-                room.point_cap,
+                room.effective_cap(player),
                 percent,
                 cards_text,
+                extra_text,
             ),
         )
         markdown_lines.append(
@@ -385,9 +419,10 @@ async def _text_lines(room: "BlackjackRoom", user_id: str, rows: Sequence[tuple]
                 player.hp,
                 status,
                 total,
-                room.point_cap,
+                room.effective_cap(player),
                 percent,
                 escape_markdown(cards_text),
+                extra_text,
             ),
         )
     return plain_lines, markdown_lines
@@ -479,27 +514,55 @@ async def send_round_settlement(room: "BlackjackRoom", report: "RoundReport") ->
         reason_text = await lang.text(reason_key, user_id)
         eliminated = await lang.text("settle.eliminated_mark", user_id) if entry.eliminated else ""
         if is_qq:
-            key = "settle.line_md"
+            suffix = "_md"
             nickname = escape_markdown(entry.nickname)
         else:
-            key = "settle.line_plain"
+            suffix = "_plain"
             nickname = entry.nickname
-        lines.append(
-            await lang.text(
-                key,
-                user_id,
-                nickname,
-                entry.points,
-                room.point_cap,
-                result_text,
-                entry.loss,
-                reason_text,
-                entry.hp_before,
-                entry.hp_after,
-                eliminated,
-            ),
-        )
-    footer_key = "settle.next_round" if report.survivors >= 2 else "settle.game_over"
+        cap = entry.cap or room.point_cap
+        if room.roguelike_enabled:
+            key = f"settle.line_rl{suffix}"
+            lines.append(
+                await lang.text(
+                    key,
+                    user_id,
+                    nickname,
+                    entry.points,
+                    cap,
+                    result_text,
+                    entry.loss,
+                    reason_text,
+                    entry.hp_before,
+                    entry.hp_after,
+                    eliminated,
+                    entry.extra_points,
+                    entry.gold_gain,
+                    entry.gold_after,
+                ),
+            )
+        else:
+            key = f"settle.line{suffix}"
+            lines.append(
+                await lang.text(
+                    key,
+                    user_id,
+                    nickname,
+                    entry.points,
+                    cap,
+                    result_text,
+                    entry.loss,
+                    reason_text,
+                    entry.hp_before,
+                    entry.hp_after,
+                    eliminated,
+                ),
+            )
+    if report.survivors >= 2 and room.roguelike_enabled:
+        footer_key = "settle.next_round_shop_md" if is_qq else "settle.next_round_shop_plain"
+    elif report.survivors >= 2:
+        footer_key = "settle.next_round"
+    else:
+        footer_key = "settle.game_over"
     lines.append(await lang.text(footer_key, user_id))
     if is_qq:
         await room.send(UniMessage().style("\n".join(lines), "markdown"))
@@ -594,12 +657,13 @@ async def send_ack(room: "BlackjackRoom", player: "Player", decision: str, decid
 async def send_deck(room: "BlackjackRoom", user_id: str) -> None:
     is_qq = isinstance(room.bot, QQBot)
     lines = [await lang.text("deck.title_md" if is_qq else "deck.title_plain", user_id)]
-    remaining = room.deck.remaining
+    deck = room.deck_for(room.get_player(user_id)) if room.get_player(user_id) is not None else room.deck
+    remaining = deck.remaining
     lines.append(await lang.text("deck.remaining", user_id, remaining))
     if remaining == 0:
         lines.append(await lang.text("deck.empty", user_id))
     else:
-        composition = room.deck.composition()
+        composition = deck.composition()
         for suit in SUITS:
             counts = composition[suit]
             if not counts:
@@ -613,3 +677,220 @@ async def send_deck(room: "BlackjackRoom", user_id: str) -> None:
     else:
         message = UniMessage("\n".join(lines))
     await room.send(message)
+
+
+# ---------- 巫术商店 / 附术·回溯 ----------
+
+PENDING_PROMPT_KEYS = {
+    "pack_card": "shop.pick_pack",
+    "blessing_suit": "shop.pick_blessing_suit",
+    "change_random_card": "shop.pick_change_card",
+    "change_enchant_card": "shop.pick_change_card",
+    "change_suit_card": "shop.pick_change_card",
+    "change_effect_target": "shop.pick_change_effect",
+    "change_enchant_target": "shop.pick_enchant",
+    "change_suit_target": "shop.pick_suit",
+}
+
+
+async def _offer_name_desc(kind: str, target_id: str, user_id: str) -> tuple[str, str]:
+    root = "blessing" if kind == "blessing" else "item"
+    name = await lang.text(f"{root}.{target_id}.name", user_id)
+    desc = await lang.text(f"{root}.{target_id}.desc", user_id)
+    return name, desc
+
+
+async def _option_label(option: roguelike.ChoiceOption, user_id: str) -> str:
+    if option.kind == "card":
+        return str(option.value.label)  # type: ignore[union-attr]
+    if option.kind == "suit":
+        return await lang.text(f"suit.{option.value}", user_id)
+    if option.kind == "enchant":
+        return await lang.text(f"enchant.{option.value}.name", user_id)
+    return await lang.text(f"change.{option.value}", user_id)
+
+
+async def _discount_text(discount: float, user_id: str) -> str:
+    if discount <= 0:
+        return ""
+    return await lang.text("shop.discount", user_id, round(discount * 100))
+
+
+def _active_shop(player: "Player") -> Optional[roguelike.ShopState]:
+    return player.roguelike.shop
+
+
+async def build_shop_markdown(room: "BlackjackRoom", player: "Player") -> str:
+    shop = _active_shop(player)
+    if shop is None:
+        return ""
+    user_id = player.user_id
+    state = player.roguelike
+    parts = [
+        await lang.text("shop.title_md", user_id, escape_markdown(player.nickname)),
+        await lang.text("shop.gold", user_id, state.gold),
+        await lang.text(
+            "shop.blessings",
+            user_id,
+            roguelike.regular_blessings(player),
+            config.blackjack_roguelike_max_blessings,
+            sum(1 for blessing_id in state.blessings if not roguelike.BLESSING_MAP[blessing_id].slot),
+        ),
+    ]
+    if state.blessings:
+        names = [await lang.text(f"blessing.{blessing_id}.name", user_id) for blessing_id in state.blessings]
+        parts.append(await lang.text("shop.owned_blessings", user_id, "、".join(names)))
+    offer_lines: list[str] = []
+    for index, offer in enumerate(shop.offers, start=1):
+        name, desc = await _offer_name_desc(offer.kind, offer.target_id, user_id)
+        sold = await lang.text("shop.sold", user_id) if offer.sold else ""
+        offer_lines.append(
+            await lang.text(
+                "shop.offer_md",
+                user_id,
+                index,
+                escape_markdown(name),
+                offer.price,
+                await _discount_text(offer.discount, user_id),
+                escape_markdown(desc),
+                sold,
+            )
+        )
+    parts.append("\n".join(offer_lines) if offer_lines else await lang.text("shop.no_offers", user_id))
+    if shop.pending is not None:
+        pending = shop.pending
+        parts.append(await lang.text("shop.pending_title_md", user_id))
+        prompt_key = PENDING_PROMPT_KEYS.get(pending.stage, "shop.pick_pack")
+        parts.append(await lang.text(prompt_key, user_id))
+        options = []
+        for index, option in enumerate(pending.options, start=1):
+            label = await _option_label(option, user_id)
+            options.append(await lang.text("shop.option_md", user_id, index, escape_markdown(label)))
+        parts.append("\n".join(options))
+        parts.append(await lang.text("shop.pending_hint_md", user_id))
+    elif shop.done:
+        parts.append(await lang.text("shop.done_md", user_id))
+    else:
+        parts.append(await lang.text("shop.hint_md", user_id, config.blackjack_roguelike_refresh_cost))
+    return "\n\n".join(parts)
+
+
+async def build_shop_plain(room: "BlackjackRoom", player: "Player") -> str:
+    shop = _active_shop(player)
+    if shop is None:
+        return ""
+    user_id = player.user_id
+    state = player.roguelike
+    parts = [
+        await lang.text("shop.title_plain", user_id, player.nickname),
+        await lang.text("shop.gold", user_id, state.gold),
+        await lang.text(
+            "shop.blessings",
+            user_id,
+            roguelike.regular_blessings(player),
+            config.blackjack_roguelike_max_blessings,
+            sum(1 for blessing_id in state.blessings if not roguelike.BLESSING_MAP[blessing_id].slot),
+        ),
+    ]
+    if state.blessings:
+        names = [await lang.text(f"blessing.{blessing_id}.name", user_id) for blessing_id in state.blessings]
+        parts.append(await lang.text("shop.owned_blessings", user_id, "、".join(names)))
+    offer_lines: list[str] = []
+    for index, offer in enumerate(shop.offers, start=1):
+        name, desc = await _offer_name_desc(offer.kind, offer.target_id, user_id)
+        sold = await lang.text("shop.sold", user_id) if offer.sold else ""
+        offer_lines.append(
+            await lang.text(
+                "shop.offer_plain",
+                user_id,
+                index,
+                name,
+                offer.price,
+                await _discount_text(offer.discount, user_id),
+                desc,
+                sold,
+            )
+        )
+    parts.append("\n".join(offer_lines) if offer_lines else await lang.text("shop.no_offers", user_id))
+    if shop.pending is not None:
+        pending = shop.pending
+        parts.append(await lang.text("shop.pending_title_plain", user_id))
+        prompt_key = PENDING_PROMPT_KEYS.get(pending.stage, "shop.pick_pack")
+        parts.append(await lang.text(prompt_key, user_id))
+        options = []
+        for index, option in enumerate(pending.options, start=1):
+            label = await _option_label(option, user_id)
+            options.append(await lang.text("shop.option_plain", user_id, index, label))
+        parts.append("\n".join(options))
+        parts.append(await lang.text("shop.pending_hint_plain", user_id))
+    elif shop.done:
+        parts.append(await lang.text("shop.done_plain", user_id))
+    else:
+        parts.append(await lang.text("shop.hint_plain", user_id, config.blackjack_roguelike_refresh_cost))
+    return "\n".join(parts)
+
+
+async def _shop_buttons(room: "BlackjackRoom", player: "Player") -> list[Button]:
+    shop = _active_shop(player)
+    if shop is None or shop.done:
+        return []
+    prefix = get_command_prefix()
+    user_id = player.user_id
+    buttons: list[Button] = []
+    if shop.pending is not None:
+        for index, option in enumerate(shop.pending.options, start=1):
+            label = await _option_label(option, user_id)
+            buttons.append(Button("enter", label, text=f"{prefix}{COMMAND} pick {index}"))
+        buttons.append(Button("enter", await lang.text("button.skip", user_id), text=f"{prefix}{COMMAND} skip"))
+        return buttons
+    for index, offer in enumerate(shop.offers, start=1):
+        if offer.sold:
+            continue
+        buttons.append(
+            Button(
+                "enter",
+                await lang.text("button.buy_n", user_id, index),
+                text=f"{prefix}{COMMAND} buy {index}",
+            )
+        )
+    buttons.append(Button("enter", await lang.text("button.refresh", user_id), text=f"{prefix}{COMMAND} refresh"))
+    buttons.append(Button("enter", await lang.text("button.done", user_id), text=f"{prefix}{COMMAND} done"))
+    return buttons
+
+
+async def send_shop(room: "BlackjackRoom", player: "Player") -> None:
+    shop = _active_shop(player)
+    if shop is None:
+        return
+    is_qq = isinstance(room.bot, QQBot)
+    if is_qq:
+        markdown = await build_shop_markdown(room, player)
+        message = UniMessage().style(markdown, "markdown")
+        buttons = await _shop_buttons(room, player)
+        if buttons:
+            message = message.keyboard(*buttons, row=4)
+    else:
+        message = UniMessage(await build_shop_plain(room, player))
+    await room.send(message)
+
+
+async def send_reversal_prompt(room: "BlackjackRoom", player: "Player", card: Card) -> None:
+    user_id = player.user_id
+    prefix = get_command_prefix()
+    if isinstance(room.bot, QQBot):
+        body = await lang.text("reversal.body_md", user_id, escape_markdown(card.label))
+        text = await lang.text("reversal.title_md", user_id) + "\n\n" + body
+        message = (
+            UniMessage()
+            .style(text, "markdown")
+            .keyboard(
+                Button("enter", await lang.text("button.discard", user_id), text=f"{prefix}{COMMAND} discard"),
+                Button("enter", await lang.text("button.keep", user_id), text=f"{prefix}{COMMAND} keep"),
+                row=2,
+            )
+        )
+        await room.send(message)
+        return
+    text = await lang.text("reversal.body_plain", user_id, card.label)
+    hint = await lang.text("reversal.hint_plain", user_id)
+    await room.send(UniMessage(f"{text}\n{hint}"))

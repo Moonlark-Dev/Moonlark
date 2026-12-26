@@ -1,7 +1,7 @@
 help:
   description: 21点
   details: |
-    群聊 2～8 人参与的多人 21 点：抽牌接近点数上限但不能爆牌，每轮结束后按是否爆牌与点数排名扣除生命值，活到最后的人获胜。
+    群聊 2～8 人参与的多人 21 点：抽牌接近点数上限但不能爆牌，每轮结束后按是否爆牌与点数排名扣除生命值，活到最后的人获胜。默认开启巫术模式：每名玩家有独立的起始牌库，每轮结算后可用巫术金块在巫术商店购买巫术祝福、附术道具与牌包；房主可用 setting roguelike on|off 开关。
   usage1: blackjack (查看玩法与操作说明)
   usage2: blackjack create (在当前群聊创建房间)
   usage3: blackjack join (加入当前群聊的房间)
@@ -15,6 +15,14 @@ help:
   usage11: blackjack quit (退出房间；房主退出即解散)
   usage12: blackjack restart (游戏结束后再来一局)
   usage13: blackjack status (查看当前房间或牌桌)
+  usage14: blackjack shop (查看自己的巫术商店)
+  usage15: blackjack buy <序号> (在巫术商店购买商品)
+  usage16: blackjack refresh (花费巫术金块刷新商店)
+  usage17: blackjack done (完成本轮的巫术商店购物)
+  usage18: blackjack pick <序号> (在商店中选择牌或效果)
+  usage19: blackjack skip (跳过当前选择)
+  usage20: blackjack discard / keep (丢弃或保留附术·回溯抽到的牌)
+  usage21: blackjack setting roguelike <on|off> (房主开关巫术模式)
 
 rules:
   title_md: "### 21点玩法说明"
@@ -32,6 +40,7 @@ rules:
        剩余存活玩家不少于 2 人时进入下一轮，否则游戏结束。
     6. 回合超时：{10} 秒内没有选择会被自动停牌。
     7. 奖励：参与本局获得 {11} VimCoin，最终获胜者额外获得 {12} VimCoin（人机不发放奖励）。
+    8. 巫术模式（默认开启，房主可用 setting roguelike on|off 关闭）：每名玩家拥有独立的起始牌库，每轮从自己的牌库抽牌；每轮结算后按排名获得巫术金块并进入个人巫术商店，可购买巫术祝福、附术变化与牌包。祝福占 4/4 槽位，附加祝福不占槽位；附术会改变卡牌效果。
   body_plain: |
     目标：接近点数上限但不要爆牌，成为最后的幸存者。
     1. 人数：{0}～{1} 人（可添加人机）；默认房间人数上限 {2} 人。
@@ -62,6 +71,12 @@ ops:
   set_cap: 修改点数上限
   set_hp: 修改初始生命值
   status: 查看当前房间
+  shop: 查看巫术商店
+  buy: 购买商品
+  refresh: 刷新商店
+  done: 完成购物
+  set_roguelike_on: 开启巫术模式
+  set_roguelike_off: 关闭巫术模式
   help: 查看玩法说明
 
 button:
@@ -77,6 +92,17 @@ button:
   deck: 查看牌堆
   auto: 自动抽牌
   status: 查看房间
+  buy_n: "购买{}"
+  skip: 跳过
+  refresh: 刷新商店
+  done: 完成购物
+  discard: 丢弃
+  keep: 保留
+  skip: 跳过
+  refresh: 刷新商店
+  done: 完成购物
+  discard: 丢弃
+  keep: 保留
 
 room:
   title_md: "### 21点房间"
@@ -95,7 +121,10 @@ room:
   setting_auto: "自动抽牌：{}"
   auto_on: "已开启"
   auto_off: "已关闭"
-  setting_hint: "房主设置：{__prefix__}blackjack setting players <{}～{}> | cap <{}～{}> | hp <{}～{}>；{__prefix__}blackjack bot add | remove"
+  setting_roguelike: "巫术模式：{}"
+  roguelike_on: "开启"
+  roguelike_off: "关闭"
+  setting_hint: "房主设置：{__prefix__}blackjack setting players <{}～{}> | cap <{}～{}> | hp <{}～{}> | roguelike <on|off>；{__prefix__}blackjack bot add | remove"
   waiting_hint: "发送 {__prefix__}blackjack join 加入房间，房主发送 {__prefix__}blackjack start 开始游戏。"
   ended_hint: "本局已结束，房主发送 {__prefix__}blackjack restart 再来一局，或发送 {__prefix__}blackjack quit 解散房间。"
   created: "房间已创建。"
@@ -113,6 +142,8 @@ room:
   cmd_auto_off: 关闭自动抽牌
   cmd_bot_add: 添加人机
   cmd_bot_remove: 删除人机
+  cmd_roguelike_on: 开启巫术模式
+  cmd_roguelike_off: 关闭巫术模式
 
 auto:
   title_on_md: "**自动抽牌：已开启**"
@@ -137,8 +168,9 @@ panel:
   draw_title_md: "# 抽牌结果"
   draw_title_plain: "抽牌结果"
   draw_busted: "💥 爆牌：{}"
-  hand_line_md: "**{}**（❤️{}·{}）｜总点数 {} / 上限 {}｜爆牌率 {}｜手牌 {}"
-  hand_line_plain: "{}（❤️{}·{}）｜总点数 {} / 上限 {}｜爆牌率 {}｜手牌 {}"
+  hand_line_md: "**{}**（❤️{}·{}）｜总点数 {} / 上限 {}｜爆牌率 {}｜手牌 {}{}"
+  hand_line_plain: "{}（❤️{}·{}）｜总点数 {} / 上限 {}｜爆牌率 {}｜手牌 {}{}"
+  extra_suffix: "（额外点数 +{}）"
   hint_md: "点击下方按钮，或发送 `{__prefix__}blackjack draw` 抽牌 / `{__prefix__}blackjack stand` 停牌 / `{__prefix__}blackjack deck` 查看牌堆。"
   hint_plain: "发送 {__prefix__}blackjack draw 抽牌，{__prefix__}blackjack stand 停牌，{__prefix__}blackjack deck 查看牌堆。"
   timeout: "等待超时，未选择的玩家已自动停牌。"
@@ -147,6 +179,7 @@ render:
   title: "第 {} 轮 · 第 {} 回合"
   draw_title: "抽牌结果 · 第 {} 轮 · 第 {} 回合"
   total: "总点数 {} / 上限 {}"
+  extra: " · 额外 +{}"
   bust_rate: "爆牌率 {}"
 
 ack:
@@ -179,8 +212,12 @@ settle:
   reason_safe: 安全
   line_md: "- **{}**：{} / {}（{}），扣血 {}（{}），生命 {} → {}{}"
   line_plain: "- {}：{} / {}（{}），扣血 {}（{}），生命 {} → {}{}"
+  line_rl_md: "- **{}**：{} / {}（{}），扣血 {}（{}），生命 {} → {}{}，额外点数 +{}，金块 +{}（共 {}）"
+  line_rl_plain: "- {}：{} / {}（{}），扣血 {}（{}），生命 {} → {}{}，额外点数 +{}，金块 +{}（共 {}）"
   eliminated_mark: "（出局）"
   next_round: "下一轮开始！"
+  next_round_shop_md: "下一轮开始！**巫术商店已开启**：发送 `{__prefix__}blackjack shop` 查看商店，`{__prefix__}blackjack done` 完成购物。"
+  next_round_shop_plain: "下一轮开始！巫术商店已开启：发送 {__prefix__}blackjack shop 查看商店，{__prefix__}blackjack done 完成购物。"
   game_over: "存活玩家不足 2 人，游戏结束。"
 
 final:
@@ -203,10 +240,11 @@ bot:
   usage: "用法：{__prefix__}blackjack bot add | remove"
 
 setting:
-  usage: "用法：{__prefix__}blackjack setting players <{}～{}> | cap <{}～{}> | hp <{}～{}>"
+  usage: "用法：{__prefix__}blackjack setting players <{}～{}> | cap <{}～{}> | hp <{}～{}> | roguelike <on|off>"
   players_updated: "人数限制已修改为 {}。"
   cap_updated: "初始点数上限已修改为 {}。"
   hp_updated: "初始生命值已修改为 {}。"
+  roguelike_updated: "巫术模式已修改为{}。"
 
 error:
   only_group: 该操作只能在群聊中进行。
@@ -234,6 +272,218 @@ error:
   auto_decided: 本回合你已自动抽牌，无需手动操作。
   auto_usage: "用法：{__prefix__}blackjack auto <on|off>"
   game_not_started: 房间还没有开始游戏。
+  not_shopping: 当前不在巫术商店阶段。
+  shop_done: 你已经结束购物了。
+  shop_pending: 请先完成当前的选择。
+  bad_index: 没有这个序号。
+  offer_sold: 这个商品已经售出了。
+  slots_full: 祝福槽位已满，无法再购买占槽位的祝福。
+  owned_blessing: 你已经拥有这个祝福了。
+  no_gold: 巫术金块不足。
+  no_cards: 你的牌库是空的，无法使用这个道具。
+  no_pending: 当前没有需要选择的内容。
+  shop_usage: "用法：{__prefix__}blackjack buy <序号> / pick <序号>"
+  shop_playing: 正在巫术商店阶段，请先完成购物或等待超时。
+  no_discard: 当前没有需要处理的可丢弃牌。
+  not_yours_discard: 现在不是你在处理附术·回溯。
+  roguelike_usage: "用法：{__prefix__}blackjack setting roguelike <on|off>"
 
 value:
   percent: "{}%"
+
+blessing:
+  parade:
+    name: 花车游行
+    desc: "结算时，手牌中每有 1 种花色，本轮额外点数 +1。进入巫术商店时，赋予 1 张牌附术·多彩。"
+  revive:
+    name: 复生
+    desc: "抽牌导致爆牌时，恢复 1 点生命，点数上限 +2，获得 3 巫术金块（每轮限 1 次）。"
+  expand:
+    name: 容器扩张
+    desc: "点数上限 +4。"
+  gold_growth:
+    name: 金块增殖
+    desc: "结算时，获得 3 巫术金块。"
+  souls:
+    name: 众魂
+    desc: "结算时，若你的手牌数 ≥4，为每张手牌随机赋予一种附术。"
+  perpetual_check:
+    name: 永续支票
+    desc: "赋予 1 张牌附术·黄金。进入巫术商店时，重复该效果。"
+  blood_exchange:
+    name: 换血
+    desc: "抽牌时，若这张牌是点数 <5 的数字牌，获得 1 巫术金块；若这张牌是点数 ≥5 的数字牌，使这张牌点数 -1。"
+  kings:
+    name: 列王
+    desc: "抽牌时，若你的手牌中只有肖像牌，本轮点数上限 +3，获得 1 巫术金块（每轮限 3 次）。"
+  mourning:
+    name: 昭示哀悼
+    desc: "抽牌时，若这张牌为黑桃，本轮额外点数 +1。结算时，若你的手牌中有 ≥3 张黑桃牌，使你牌库中随机 2 张数字牌的点数 -1。"
+  rose_echo:
+    name: 玫瑰回应
+    desc: "点数上限 +3；每轮开始时，将你牌库中最大的数字牌复制到所有其他玩家的牌库。"
+  city:
+    name: 夺城
+    desc: "抽牌时，若这张牌是数字牌且点数 ≥8，本轮点数上限 +4。"
+  kings_gift:
+    name: 众王之礼
+    desc: "结算时，你的手牌每有 1 张肖像牌，获得 2 巫术金块。获得该祝福时，获得 2 张带有随机附术的肖像牌。"
+  crimson_form:
+    name: 绯色之形
+    desc: "抽牌时，若这张牌为红桃，本轮点数上限 +1；若这张牌为方片，本轮点数上限 +1。"
+  conscription:
+    name: 扩军
+    desc: "每当你获得 1 张卡牌，额外获得 1 张它的复制品。立刻获得 1 张带有附术·回溯的 A。"
+  goliath:
+    name: 歌利亚
+    desc: "点数上限 +5；抽牌时，若这张牌是数字牌，你的点数 +10。"
+  attrition:
+    name: 消耗战
+    desc: "结算时，牌库中每有 3 张未抽出的牌，本轮额外点数 +1。"
+  gather:
+    name: “汇聚”
+    desc: "选择一个花色；每当你获得该花色的牌，点数上限 +1，巫术金块 +1。"
+  grow:
+    name: “壮大”
+    desc: "选择一个花色；每当你抽到该花色的牌，本轮点数上限 +1，巫术金块 +1。"
+  transform:
+    name: “变形”
+    desc: "首次获得该祝福时，选择一个花色。随机将牌库中 1 张变为该花色，并使点数上限 +1。进入巫术商店时，重复该效果。"
+  accumulate:
+    name: “积累”
+    desc: "抽牌时，若你连续抽到相同花色的牌，本轮额外点数 +1，巫术金块 +1。"
+  branch:
+    name: “分支”
+    desc: "选择一个花色；每轮开始时，你牌库中每有 2 张该花色的牌，本轮点数上限 +1，本轮额外点数 +1。"
+  seven_expand:
+    name: 7的膨胀
+    desc: "结算时，若你的手牌中只有 7，获得 2 张带有随机附术的 7；否则，将点数不为 7 的牌从牌库中剔除。"
+  scavenger:
+    name: 食腐者
+    desc: "点数上限 +2，并获得 1 张点数为 10 且带有随机附术的牌。进入巫术商店时，再次发动该效果。"
+  marriage:
+    name: 联姻
+    desc: "结算时，若你的手牌有 ≥2 张肖像牌，本轮额外点数 +3，获得 3 巫术金块；若没有，将你牌库中随机 1 张牌变为随机肖像牌。"
+  value_inflate:
+    name: 数值膨胀
+    desc: "额外点数 +3。"
+  rookie_training:
+    name: 新兵训练
+    desc: "点数上限 -4。每当你获得 1 张牌，有 50% 概率使点数上限 +1。"
+  honor:
+    name: 授勋
+    desc: "每轮开始时，若你的牌库中只有肖像牌，每有 1 张，本轮额外点数 +1。获得该祝福时，删除 2 张非肖像牌。"
+  three_demons:
+    name: 三位魔王
+    desc: "结算时，若你的手牌恰好为一张 7、一张 Q 和一张 K，将你的点数变为 66，并恢复 2 点生命。"
+  manpower:
+    name: 兵源完备
+    desc: "每轮开始时，你的牌库每有 5 张牌，本轮点数上限 +2。"
+  elite:
+    name: 精英化
+    desc: "获得该祝福时，若你的牌库有 ≥12 张牌，删除 3 张牌，获得 3 张带有随机附术的 A。"
+  consumerism:
+    name: 消费主义
+    desc: "每次购买商品时，有 50% 概率使额外点数 +1。"
+  fate_knot:
+    name: 命结
+    desc: "点数上限 +3；抽牌导致爆牌时，阻止爆牌，并将超出上限的部分变为你的当前点数（每轮限 1 次）。"
+
+enchant:
+  colorful:
+    name: 附术·多彩
+    desc: "这张牌可以被视为任意花色。"
+  reversal:
+    name: 附术·回溯
+    desc: "抽到这张牌时，可以选择丢弃这张牌。"
+  gold:
+    name: 附术·黄金
+    desc: "抽到这张牌时，获得 1 巫术金块。"
+  kingdom:
+    name: 附术·王国
+    desc: "抽到这张牌时，该牌失去附术·王国，本轮点数上限 +3。"
+
+item:
+  pack_big:
+    name: 大牌牌包
+    desc: "随机查看 3 张点数为 7～10 的牌，可以选择 1 张加入牌库。"
+  pack_face:
+    name: 肖像牌牌包
+    desc: "随机查看 3 张肖像牌，可以选择 1 张加入牌库。"
+  pack_spade:
+    name: 黑桃牌牌包
+    desc: "随机查看 3 张黑桃牌，可以选择 1 张加入牌库。"
+  pack_heart:
+    name: 红桃牌牌包
+    desc: "随机查看 3 张红桃牌，可以选择 1 张加入牌库。"
+  pack_club:
+    name: 梅花牌牌包
+    desc: "随机查看 3 张梅花牌，可以选择 1 张加入牌库。"
+  pack_small:
+    name: 小牌牌包
+    desc: "随机查看 3 张点数为 2～6 的牌，可以选择 1 张加入牌库。"
+  change_random:
+    name: 随机变化
+    desc: "随机查看牌库中的 7 张牌，选择 1 张牌，并从 4 项随机变化效果中选择 1 项赋予该卡牌（包括变 7、变 A、4 种花色、4 种附术、删除该卡牌）。"
+  change_enchant:
+    name: 附术变化
+    desc: "随机查看牌库中的 7 张牌，选择 1 张牌，将其变为任意附术。"
+  change_suit:
+    name: 花色变化
+    desc: "随机查看牌库中的 7 张牌，选择 1 张牌，将其变为任意花色。"
+
+change:
+  rank7: 变为 7 点
+  rankA: 变为 A
+  suit_spade: 变为黑桃
+  suit_heart: 变为红桃
+  suit_club: 变为梅花
+  suit_diamond: 变为方片
+  enchant_colorful: 赋予附术·多彩
+  enchant_reversal: 赋予附术·回溯
+  enchant_gold: 赋予附术·黄金
+  enchant_kingdom: 赋予附术·王国
+  delete: 删除该卡牌
+
+suit:
+  spade: 黑桃
+  heart: 红桃
+  club: 梅花
+  diamond: 方片
+
+shop:
+  title_md: "#### 🧙 {} 的巫术商店"
+  title_plain: "【{} 的巫术商店】"
+  gold: "巫术金块：{}"
+  blessings: "祝福槽位：{}/{}（附加祝福 {}）"
+  owned_blessings: "已拥有：{}"
+  offer_md: "{}. **{}**（{} 金块{}）{}\n   {}"
+  offer_plain: "{}. {}（{} 金块{}）{}：{}"
+  discount: "，-{}%"
+  sold: "（已售出）"
+  no_offers: "本轮商店没有可购买的商品。"
+  pending_title_md: "**请选择一项**"
+  pending_title_plain: "请选择一项："
+  option_md: "{}. {}"
+  option_plain: "{}. {}"
+  pick_pack: "选择一张牌加入牌库（可跳过）。"
+  pick_blessing_suit: "请选择这个祝福生效的花色。"
+  pick_change_card: "选择一张牌进行变化。"
+  pick_change_effect: "选择一个变化效果。"
+  pick_enchant: "选择一种附术。"
+  pick_suit: "选择一种花色。"
+  pending_hint_md: "发送 `{__prefix__}blackjack pick <序号>` 选择，或 `{__prefix__}blackjack skip` 跳过。"
+  pending_hint_plain: "发送 {__prefix__}blackjack pick <序号> 选择，或 {__prefix__}blackjack skip 跳过。"
+  hint_md: "发送 `{__prefix__}blackjack buy <序号>` 购买，`{__prefix__}blackjack refresh` 刷新（{} 金块），`{__prefix__}blackjack done` 完成购物。"
+  hint_plain: "发送 {__prefix__}blackjack buy <序号> 购买，{__prefix__}blackjack refresh 刷新（{} 金块），{__prefix__}blackjack done 完成购物。"
+  done_md: "已结束购物，等待其他玩家。"
+  done_plain: "已结束购物，等待其他玩家。"
+  done_notice: "你已完成巫术商店购物。"
+  timeout: "巫术商店等待超时，已自动完成购物。"
+
+reversal:
+  title_md: "#### ↩ 附术·回溯"
+  body_md: "你抽到了 {}，可以选择丢弃这张牌（丢弃后仍会回到牌库）。"
+  body_plain: "你抽到了 {}，可以选择丢弃这张牌（丢弃后仍会回到牌库）。"
+  hint_plain: "发送 {__prefix__}blackjack discard 丢弃，或 {__prefix__}blackjack keep 保留。"
+
