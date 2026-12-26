@@ -37,6 +37,13 @@ from nonebot_plugin_chat.core.session.base import BaseSession
 
 from ..lang import lang
 from ..models import ChatGroup, PrivateChatConfig
+from ..utils.group_admin import (
+    fetch_bot_group_role,
+    get_group_id_from_event,
+    is_admin_role,
+    is_group_operator,
+)
+from ..utils.group_announcement import refresh_group_announcement_cache
 from ..utils.provider import (
     DEFAULT_PROVIDER,
     VALID_PROVIDERS,
@@ -55,7 +62,7 @@ from ..utils.provider import (
 from ..utils.timing_stats import timing_stats_manager
 
 PRIVATE_CHAT_COMMANDS = ("switch", "on", "off", "reset", "model", "stream")
-GROUP_ONLY_CHAT_COMMANDS = ("enhance",)
+GROUP_ONLY_CHAT_COMMANDS = ("enhance", "admin", "announcement", "announce", "announcements", "notice")
 
 
 async def resolve_session_name(session_id: str) -> str:
@@ -189,10 +196,14 @@ class CommandHandler:
         await self.matcher.finish("\n".join(session.tool_calls_history))
 
     async def handle_reset(self) -> None:
-        """重置会话：不带参数时重置当前会话，指定会话 ID 时仅超级用户可用"""
+        """重置会话：不带参数时重置当前会话，指定会话 ID 时仅超级用户可用
+
+        用户主动重置会同时遗忘该会话已生成的事件摘要，否则新上下文的元数据仍会注入
+        重置前的「此前的事件」，模型看起来还记得原来的对话。
+        """
         target_session_id = self.argv[1] if len(self.argv) > 1 else ""
         if not target_session_id:
-            result = await reset_session(self.group_id)
+            result = await reset_session(self.group_id, forget_events=True)
             if result:
                 await lang.finish("command.reset.success", self.user_id)
             else:
@@ -202,7 +213,7 @@ class CommandHandler:
         if not await is_superuser(self.event, self.bot):
             await lang.finish("command.reset.no_permission", self.user_id)
 
-        if await reset_session(target_session_id):
+        if await reset_session(target_session_id, forget_events=True):
             await lang.finish("command.reset.session_success", self.user_id, target_session_id)
         else:
             await lang.finish("command.reset.session_not_found", self.user_id, target_session_id)
@@ -490,6 +501,102 @@ class CommandHandler:
             await lang.finish("command.stream.enabled_gal_disabled", self.user_id)
         await lang.finish("command.stream.enabled" if enabled else "command.stream.disabled", self.user_id)
 
+    async def _require_group_operator(self) -> None:
+        """群管理相关指令只允许群主或管理员在群聊中使用"""
+        raw_group_id = get_group_id_from_event(self.event, self.bot, self.group_id)
+        if not await is_group_operator(self.event, self.bot, raw_group_id):
+            await lang.finish("command.admin.no_permission", self.user_id)
+
+    async def _refresh_active_meta(self) -> None:
+        """群公告缓存变化后刷新当前活跃会话的 meta 消息"""
+        session = groups.get(self.group_id)
+        if session is None:
+            return
+        try:
+            await session.processor.openai_messages.context.refresh_meta()
+        except Exception as e:
+            logger.warning(f"刷新会话 {self.group_id} 的 meta 消息失败: {e}")
+
+    async def handle_admin(self) -> None:
+        """群管理开关：chat admin on|off（仅群主/管理员，按会话隔离）"""
+        if self.is_private_chat:
+            await lang.finish("command.admin.group_only", self.user_id)
+        action = self.argv[1].strip().lower() if len(self.argv) > 1 else ""
+        if action not in ("", "on", "off"):
+            await lang.finish("command.no_argv", self.user_id)
+        await self._require_group_operator()
+        raw_group_id = get_group_id_from_event(self.event, self.bot, self.group_id)
+        role = await fetch_bot_group_role(self.bot, raw_group_id)
+        if role is None:
+            # 兼容无法即时查询机器人角色的场景：沿用数据库里最近一次的状态
+            is_bot_admin = bool(self.group_config.is_admin)
+        else:
+            is_bot_admin = is_admin_role(role)
+        self.group_config.is_admin = is_bot_admin
+        if not is_bot_admin:
+            # Moonlark 不是群管理员时自动关闭群管理功能
+            self.group_config.admin_enabled = False
+            await self.merge_group_config()
+            if action == "on":
+                await lang.finish("command.admin.not_admin", self.user_id)
+            if action == "off":
+                await lang.finish("command.admin.disabled", self.user_id)
+            await lang.finish("command.admin.current_off", self.user_id)
+        if action == "on":
+            self.group_config.admin_enabled = True
+            await self.merge_group_config()
+            logger.info(f"群 {self.group_id} 的群管理功能已开启（操作者 {self.user_id}）")
+            await lang.finish("command.admin.enabled", self.user_id)
+        if action == "off":
+            self.group_config.admin_enabled = False
+            await self.merge_group_config()
+            logger.info(f"群 {self.group_id} 的群管理功能已关闭（操作者 {self.user_id}）")
+            await lang.finish("command.admin.disabled", self.user_id)
+        key = "command.admin.current_on" if self.group_config.admin_enabled else "command.admin.current_off"
+        await lang.finish(key, self.user_id)
+
+    async def handle_announcement(self) -> None:
+        """群公告缓存：chat announcement on|off|refresh（仅群主/管理员）"""
+        if self.is_private_chat:
+            await lang.finish("command.announcement.group_only", self.user_id)
+        action = self.argv[1].strip().lower() if len(self.argv) > 1 else ""
+        if action not in ("", "on", "off", "refresh"):
+            await lang.finish("command.no_argv", self.user_id)
+        await self._require_group_operator()
+        if action == "":
+            key = (
+                "command.announcement.current_on"
+                if self.group_config.announcement_enabled
+                else "command.announcement.current_off"
+            )
+            await lang.finish(key, self.user_id)
+        if action == "off":
+            self.group_config.announcement_enabled = False
+            await self.merge_group_config()
+            await self._refresh_active_meta()
+            logger.info(f"群 {self.group_id} 的群公告缓存已关闭（操作者 {self.user_id}）")
+            await lang.finish("command.announcement.disabled", self.user_id)
+        raw_group_id = get_group_id_from_event(self.event, self.bot, self.group_id)
+        if action == "on":
+            self.group_config.announcement_enabled = True
+            await self.merge_group_config()
+        try:
+            summary = await refresh_group_announcement_cache(self.group_id, self.bot, raw_group_id)
+        except Exception as e:
+            logger.warning(f"群 {self.group_id} 刷新群公告缓存失败: {e}")
+            if action == "on":
+                await self._refresh_active_meta()
+            await lang.finish("command.announcement.refresh_failed", self.user_id, str(e))
+        if self.group_config.announcement_enabled:
+            await self._refresh_active_meta()
+        if action == "on":
+            logger.info(f"群 {self.group_id} 的群公告缓存已开启（操作者 {self.user_id}）")
+            key = "command.announcement.enabled" if summary else "command.announcement.enabled_empty"
+            await lang.finish(key, self.user_id)
+        logger.info(f"群 {self.group_id} 的群公告缓存已刷新（操作者 {self.user_id}）")
+        key = "command.announcement.refreshed" if summary else "command.announcement.refreshed_empty"
+        await lang.finish(key, self.user_id)
+
     async def handle_enhance(self) -> None:
         """处理群聊回复增强开关：不带参数时展示当前状态"""
         if self.is_private_chat:
@@ -590,6 +697,10 @@ class CommandHandler:
                 await self.handle_stream()
             case "enhance":
                 await self.handle_enhance()
+            case "admin":
+                await self.handle_admin()
+            case "announcement" | "announce" | "announcements" | "notice":
+                await self.handle_announcement()
             case "compact":
                 await self.handle_compact()
             case "review-all":

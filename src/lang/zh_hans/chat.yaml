@@ -9,7 +9,7 @@ prompt_group:
   user_profile_not_found: '暂无该成员的更多信息。'
   state: |
     当前状态：
-    心情：{} (情感强度: {}; 原因: {})
+    心情：{} (情感强度: {})
 
 note:
   system: |
@@ -140,6 +140,24 @@ command:
     current_on: 当前群聊回复增强已开启，使用 {__prefix__}chat enhance off 关闭。
     current_off: 当前群聊回复增强已关闭，使用 {__prefix__}chat enhance on 开启。
     enabled_provider_warning: 已开启群聊回复增强。当前会话正在使用 {} Provider，回复增强仅在使用 OpenAI Provider 时生效。
+  admin:
+    group_only: 群管理功能仅能在群聊中使用（{__prefix__}chat admin on|off）。
+    no_permission: 权限不足，仅群主或管理员可以使用此指令。
+    not_admin: Moonlark 不是本群管理员，无法开启群管理功能。
+    enabled: 已开启群管理功能：现在可以撤回群成员的消息、禁言和解禁群成员。
+    disabled: 已关闭群管理功能。
+    current_on: 当前群管理功能已开启，使用 {__prefix__}chat admin off 关闭。
+    current_off: 当前群管理功能已关闭，使用 {__prefix__}chat admin on 开启（要求 Moonlark 是群管理员）。
+  announcement:
+    group_only: 群公告缓存功能仅能在群聊中使用（{__prefix__}chat announcement on|off|refresh）。
+    enabled: 已开启群公告缓存并刷新了群公告。
+    enabled_empty: 已开启群公告缓存，当前群没有公告。
+    disabled: 已关闭群公告缓存。
+    current_on: 当前群公告缓存已开启，使用 {__prefix__}chat announcement off 关闭，或使用 {__prefix__}chat announcement refresh 刷新。
+    current_off: 当前群公告缓存已关闭，使用 {__prefix__}chat announcement on 开启。
+    refreshed: 已刷新群公告缓存。
+    refreshed_empty: 已刷新群公告缓存，当前群没有公告。
+    refresh_failed: 刷新群公告缓存失败：{}
   mode:
     name:
       passionate: 热情
@@ -237,6 +255,8 @@ help:
   usage20: chat model default [会话ID] (恢复全局默认模型 Provider，带会话ID时该会话恢复跟随全局[SU])
   usage21: chat enhance <on|off> (在群聊中开启或关闭回复增强)
   usage22: chat stream <on|off> (在私聊中开启或关闭实验性流式发送，默认关闭，与 gal-mode 互斥)
+  usage23: chat admin <on|off> (开启或关闭群管理功能，需要 Moonlark 是群管理员[仅群主/管理员])
+  usage24: chat announcement <on|off|refresh> (开启、关闭或刷新群公告缓存[仅群主/管理员])
 
 help_gal_mode:
   description: 私聊备选回复
@@ -536,43 +556,21 @@ apply_unlimited_tokens:
   already_active: "你已有 Token 豁免权限（剩余 {} 条），无需重复申请。"
   group_only: "此功能仅在群聊中可用。"
   review_error: "审核请求处理失败，请稍后重试。"
-  review_system: |
-    你是一个 Token 使用审核员。你需要审核一个名为 Moonlark 的 AI 猫娘聊天机器人在 QQ 群聊中的 Token 额外使用申请。
-
-    ## 背景
-    Moonlark 运行在一个 QQ 群聊中，拥有一个消息 Token 池来控制发言频率。
-    - Token 池最大值为 6，最小值 -2
-    - 每 8 个有效字消耗 1 Token（标点和语气词不计费）
-    - Token < 0 时无法发送新消息；例外是被 @ 或重要事件触发的那一轮，首条 100 字以内的消息不消耗 Token
-    当前 Token: {}
-
-    ## 申请理由
-    {}
-
-    ## 允许申请的情况（满足任一即可批准）
-    1. **需要发送长回复回答用户的提问**：用户的提问需要较长的回复才能完整回答（如技术问题解答、详细解释等），当前 Token 不足以支持发送完整回复。
-    2. **需要在 Token 为负数时连续发送多条消息**：用户 @提及了 Moonlark，首条消息已经放行，但还需要接着说下去而当前 Token 不足。Moonlark 是群聊中的活跃成员，被提及时应当及时回应。
-    3. **需要处理紧急或时效性强的消息**：如群内的紧急求助、时效性讨论等，等待 Token 自然恢复会错过最佳回复时机。
-    4. **需要完成已开始的连续对话**：Moonlark 正在与用户进行有意义的多轮对话，Token 不足会导致对话中断，影响交流质量。
-
-    ## 拒绝申请的情况
-    1. 申请理由不充分或过于模糊（如"我就是想多发消息"）。
-    2. 当前群聊活跃度低，没有紧急回复需求。
-    3. 申请的消息数量明显超出实际需要。
-    4. 最近的聊天记录显示 Moonlark 已经发言过多，应当控制频率。
-
-    ## 最近 10 条聊天记录
-    请结合聊天记录判断申请理由是否合理。
-
-    ## 输出格式
-    JSON 对象，包含以下字段：
-    - approved: boolean，是否批准
-    - reason: string，批准或拒绝的简要理由
 
 interaction:
   not_found: "未找到该交互请求，可能已过期或已被处理。"
 
 tools_desc:
+  mute_member:
+    admin_disabled: 群管理功能未开启，无法禁言群成员。
+    invalid_duration: 禁言时长无效，请提供大于 0 的分钟数。
+    user_not_found: 未找到昵称为 {} 的群友。
+    failed: 禁言群成员失败：{}
+    success: 已禁言 {} {} 分钟。
+  unmute_member:
+    admin_disabled: 群管理功能未开启，无法解除群成员禁言。
+    failed: 解除群成员禁言失败：{}
+    success: 已解除 {} 的禁言。
   calculate_luck_value:
     user_not_found: "未找到昵称为 {} 的群友。"
     result: "{} 的人品值是 {}。"

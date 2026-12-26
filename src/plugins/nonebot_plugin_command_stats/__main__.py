@@ -25,6 +25,7 @@ from nonebot.matcher import Matcher
 from nonebot_plugin_alconna import on_alconna, Alconna, Args, Arparma, UniMessage
 from nonebot_plugin_orm import get_session
 from nonebot_plugin_larkutils import get_user_id
+from nonebot_plugin_larkutils.command import get_command_prefix
 from nonebot_plugin_larklang import LangHelper
 from nonebot_plugin_render import render_template
 from sqlalchemy import select, func, desc, distinct
@@ -206,6 +207,7 @@ async def handle_cmd_rank(result: Arparma, user_id: str = get_user_id()):
             "days": days,
             "ranking": ranking,
             "stats": stats,
+            "command_prefix": get_command_prefix(),
             "text": {
                 "total_count": await lang.text("ranking.total_count", user_id),
                 "cmd_count": await lang.text("ranking.cmd_count", user_id),

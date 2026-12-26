@@ -59,12 +59,13 @@ async def test_build_resign_prompt_plain_text_on_other_adapters() -> None:
 @pytest.mark.asyncio
 async def test_build_button_invite_and_jrrp(monkeypatch: pytest.MonkeyPatch) -> None:
     """签到结果键盘应始终包含 我也要签到 与 今日人品 按钮"""
-    from nonebot_plugin_sign.__main__ import config
+    from nonebot_plugin_larkutils.command import config as command_config
 
     handler = _make_handler(bot=MagicMock())
     monkeypatch.setattr("nonebot_plugin_sign.__main__.get_unread_email_count", AsyncMock(return_value=0))
     monkeypatch.setattr("nonebot_plugin_sign.__main__.has_new_update", AsyncMock(return_value=False))
-    monkeypatch.setattr(config, "command_start", ["/"])
+    monkeypatch.setattr(command_config, "command_start", ["/"])
+    monkeypatch.setattr(command_config, "command_prefix", None)
     buttons = await handler.build_button()
 
     assert isinstance(buttons, list)
@@ -75,12 +76,13 @@ async def test_build_button_invite_and_jrrp(monkeypatch: pytest.MonkeyPatch) -> 
 @pytest.mark.asyncio
 async def test_build_button_adds_email_when_unread(monkeypatch: pytest.MonkeyPatch) -> None:
     """存在未读邮件时键盘应额外包含 查看邮件 按钮"""
-    from nonebot_plugin_sign.__main__ import config
+    from nonebot_plugin_larkutils.command import config as command_config
 
     handler = _make_handler(bot=MagicMock())
     monkeypatch.setattr("nonebot_plugin_sign.__main__.get_unread_email_count", AsyncMock(return_value=2))
     monkeypatch.setattr("nonebot_plugin_sign.__main__.has_new_update", AsyncMock(return_value=False))
-    monkeypatch.setattr(config, "command_start", ["/"])
+    monkeypatch.setattr(command_config, "command_start", ["/"])
+    monkeypatch.setattr(command_config, "command_prefix", None)
     buttons = await handler.build_button()
 
     assert len(buttons) == 3
@@ -91,12 +93,13 @@ async def test_build_button_adds_email_when_unread(monkeypatch: pytest.MonkeyPat
 @pytest.mark.asyncio
 async def test_build_button_adds_updates_when_new_update(monkeypatch: pytest.MonkeyPatch) -> None:
     """有未阅读的更新公告时键盘应额外包含 查看更新 按钮并指向 bc 指令"""
-    from nonebot_plugin_sign.__main__ import config
+    from nonebot_plugin_larkutils.command import config as command_config
 
     handler = _make_handler(bot=MagicMock())
     monkeypatch.setattr("nonebot_plugin_sign.__main__.get_unread_email_count", AsyncMock(return_value=0))
     monkeypatch.setattr("nonebot_plugin_sign.__main__.has_new_update", AsyncMock(return_value=True))
-    monkeypatch.setattr(config, "command_start", ["/"])
+    monkeypatch.setattr(command_config, "command_start", ["/"])
+    monkeypatch.setattr(command_config, "command_prefix", None)
     buttons = await handler.build_button()
 
     assert len(buttons) == 3
@@ -107,13 +110,14 @@ async def test_build_button_adds_updates_when_new_update(monkeypatch: pytest.Mon
 @pytest.mark.asyncio
 async def test_build_button_adds_setu_original_when_header_from_setu(monkeypatch: pytest.MonkeyPatch) -> None:
     """头图来自 setu 时键盘应额外包含「查看原图」按钮，指向 setu-g 指令"""
-    from nonebot_plugin_sign.__main__ import config
+    from nonebot_plugin_larkutils.command import config as command_config
 
     handler = _make_handler(bot=MagicMock())
     handler._setu_image_id = "123_0"  # ruff: ignore[private-member-access]
     monkeypatch.setattr("nonebot_plugin_sign.__main__.get_unread_email_count", AsyncMock(return_value=0))
     monkeypatch.setattr("nonebot_plugin_sign.__main__.has_new_update", AsyncMock(return_value=False))
-    monkeypatch.setattr(config, "command_start", ["#"])
+    monkeypatch.setattr(command_config, "command_start", ["#"])
+    monkeypatch.setattr(command_config, "command_prefix", None)
 
     buttons = await handler.build_button()
 

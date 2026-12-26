@@ -1,13 +1,9 @@
 """``/lastseen`` 在 QQ 官方适配器下的目标用户解析回归测试。
 
-QQ 官方适配器的 ``At`` 目标是适配器原生 openid（群聊是 member_openid），而
-``LastSeenRecord`` 以主账号 ID（``get_main_account()`` 映射后的 QQ 号）为键存储
-（写入走 ``get_user_id()``，已经是主账号）。此前命令直接拿 ``At.target`` 查询：
-
-- 已映射为 QQ 号的用户会被查到映射前遗留的 openid 旧记录，表现为「记录值不更新」；
-- 新用户则直接查不到记录。
-
-修复后查询前先把原生 ID 解析成主账号，昵称仍按原生 ID 取（平台接口只认 openid）。
+QQ 官方适配器的 ``At`` 目标是适配器原生 openid（群聊是 member_openid）；
+``LastSeenRecord`` 现在也按平台原生 ID 写入，查询时再通过 ``get_main_account()``
+把目标解析成主账号、汇总该主账号下所有平台账号的记录。命令查询前先把目标原生
+ID 解析成主账号，昵称仍按原生 ID 取（平台接口只认 openid）。
 """
 
 from collections.abc import Callable

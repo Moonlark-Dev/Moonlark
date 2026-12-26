@@ -18,12 +18,18 @@ from nonebot_plugin_larkutils import escape_markdown
 from nonebot_plugin_larkutils.subaccount import get_main_account
 from nonebot_plugin_openai import generate_message, get_message, get_message_text
 from nonebot_plugin_openai.types import Message as OpenAIMessage
-from nonebot_plugin_openai.utils.chat import fetch_json, fetch_message
+from nonebot_plugin_openai.utils.chat import fetch_message
 from nonebot_plugin_openai.utils.sanitize import strip_nul
 from nonebot_plugin_orm import get_session
-from pydantic import BaseModel
 
 from nonebot_plugin_chat.utils.group import LinkParser
+from nonebot_plugin_chat.utils.group_admin import (
+    get_adapter_group_id,
+    is_group_admin_feature_enabled,
+    mute_group_member,
+    unmute_group_member,
+)
+from nonebot_plugin_chat.utils.group_announcement import get_announcement_meta_text
 from nonebot_plugin_chat.utils.token_bucket import TokenBucket
 
 from ..config import config
@@ -51,12 +57,6 @@ from .enhance import ReplyEnhancer
 from .gal_mode import BufferedMessage, GalModeManager
 from .message import MessageQueue
 from .stream_mode import StreamModeManager
-
-
-class UnlimitedTokenReviewResult(BaseModel):
-    approved: bool
-    reason: str
-
 
 if TYPE_CHECKING:
     from nonebot_plugin_chat.core.session.base import BaseSession
@@ -719,12 +719,21 @@ class MessageProcessor:
             ),
         ) + (await self.session.text("message.enhanced", message_content) if enhanced else "")
 
+    async def _is_admin_feature_enabled(self) -> bool:
+        """当前会话的群管理功能是否已开启（群聊 + 开关打开 + Moonlark 是管理员）"""
+        try:
+            if self.session.get_session_type() != "group":
+                return False
+        except Exception:
+            return False
+        return await is_group_admin_feature_enabled(getattr(self.session, "session_id", ""))
+
     async def delete_message(self, message_id: str) -> str:
-        """撤回自己刚刚发出的一条消息，并退还它实际消耗的 Token
+        """撤回自己发出的一条消息，并退还它实际消耗的 Token
 
         说错话时应该撤回重发，而不是再补一条更正：撤回后这条消息既不会留在平台上，
-        也不会留在会话的展示记录里。只能撤回本会话中自己发送的消息（消息 ID 来自
-        ``send_message`` 的返回值）。
+        也不会留在会话的展示记录里。通常只能撤回本会话中自己发送的消息（消息 ID 来自
+        ``send_message`` 的返回值）；群管理功能开启后，也可以撤回本群成员发送的消息。
 
         Args:
             message_id: 要撤回的消息 ID
@@ -735,8 +744,12 @@ class MessageProcessor:
         message_id = str(message_id).strip()
         sent_message = self.openai_messages.context.find_sent_message(message_id)
         refund = self.sent_message_refunds.get(message_id)
+        is_member_message = False
         if sent_message is None and refund is None:
-            return await self.session.text("message.delete_not_found")
+            member_message = self.openai_messages.context.find_member_message(message_id)
+            if member_message is None or not await self._is_admin_feature_enabled():
+                return await self.session.text("message.delete_not_found")
+            is_member_message = True
 
         try:
             deleted = await self._delete_platform_message(message_id)
@@ -745,6 +758,10 @@ class MessageProcessor:
             return await self.session.text("message.delete_error", str(e))
         if not deleted:
             return await self.session.text("message.delete_failed")
+
+        if is_member_message:
+            # 撤回群成员消息不退 Token，也不删除其对话上下文记录
+            return await self.session.text("message.deleted")
 
         self.sent_message_refunds.pop(message_id, None)
         if refund:
@@ -758,6 +775,78 @@ class MessageProcessor:
             )
         return result
 
+    async def _resolve_group_member_id(self, nickname: str) -> tuple[Optional[str], Optional[str]]:
+        """把群友昵称解析成当前适配器的成员 ID；失败时返回错误文案"""
+        nickname = str(nickname or "").strip().lstrip("@")
+        if not nickname:
+            return None, await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        users = await self.session.get_users()
+        member_id = users.get(nickname)
+        if member_id is None and nickname in users.values():
+            member_id = nickname
+        if not member_id:
+            return None, await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        return str(member_id), None
+
+    async def mute_member(self, nickname: str, duration_minutes: int = 10) -> str:
+        """禁言群成员（需要群管理功能已开启）
+
+        Args:
+            nickname: 要禁言的群友昵称
+            duration_minutes: 禁言时长（分钟），默认 10，最长 30 天
+
+        Returns:
+            操作结果
+        """
+        if not await self._is_admin_feature_enabled():
+            return await self.session.text("tools_desc.mute_member.admin_disabled")
+        try:
+            minutes = int(duration_minutes)
+        except (TypeError, ValueError):
+            return await self.session.text("tools_desc.mute_member.invalid_duration")
+        if minutes <= 0:
+            return await self.session.text("tools_desc.mute_member.invalid_duration")
+        minutes = min(minutes, 30 * 24 * 60)
+        member_id, error_text = await self._resolve_group_member_id(nickname)
+        if member_id is None:
+            return error_text or await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        try:
+            await mute_group_member(
+                self.session.bot,
+                get_adapter_group_id(self.session),
+                member_id,
+                minutes * 60,
+            )
+        except Exception as e:
+            logger.exception(f"[Chat] 禁言群成员 {nickname} 失败: {e}")
+            return await self.session.text("tools_desc.mute_member.failed", str(e))
+        return await self.session.text("tools_desc.mute_member.success", nickname, minutes)
+
+    async def unmute_member(self, nickname: str) -> str:
+        """解除群成员禁言（需要群管理功能已开启）
+
+        Args:
+            nickname: 要解除禁言的群友昵称
+
+        Returns:
+            操作结果
+        """
+        if not await self._is_admin_feature_enabled():
+            return await self.session.text("tools_desc.unmute_member.admin_disabled")
+        member_id, error_text = await self._resolve_group_member_id(nickname)
+        if member_id is None:
+            return error_text or await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        try:
+            await unmute_group_member(
+                self.session.bot,
+                get_adapter_group_id(self.session),
+                member_id,
+            )
+        except Exception as e:
+            logger.exception(f"[Chat] 解除群成员 {nickname} 禁言失败: {e}")
+            return await self.session.text("tools_desc.unmute_member.failed", str(e))
+        return await self.session.text("tools_desc.unmute_member.success", nickname)
+
     async def _delete_platform_message(self, message_id: str) -> bool:
         """调用平台接口删除一条消息；当前适配器不支持时返回 ``False``"""
         bot = self.session.bot
@@ -766,7 +855,7 @@ class MessageProcessor:
             return True
         if isinstance(bot, QQBot):
             if self.session.get_session_type() == "group":
-                group_openid = getattr(self.session, "adapter_group_id", None) or self.session.target.id
+                group_openid = get_adapter_group_id(self.session)
                 await bot.delete_group_message(group_openid=str(group_openid), message_id=message_id)
             else:
                 await bot.delete_c2c_message(openid=str(self.session.target.id), message_id=message_id)
@@ -926,26 +1015,10 @@ class MessageProcessor:
 
         message_count = max(1, min(message_count, 10))
 
-        recent_messages = await self.session.get_cached_messages_string(length=10, include_self_message=True)
+        from ..utils.decision_judge import review_unlimited_tokens
 
-        system_prompt = await self.session.text(
-            "apply_unlimited_tokens.review_system",
-            self.token_bucket.get(),
-            reason,
-        )
-
-        try:
-            result: UnlimitedTokenReviewResult = await fetch_json(
-                [
-                    generate_message(system_prompt, "system"),
-                    generate_message(recent_messages, "user"),
-                ],
-                UnlimitedTokenReviewResult,
-                identify="Unlimited Token Review",
-                reasoning_effort="low",
-            )
-        except Exception as e:
-            logger.exception(f"Unlimited token review failed: {e}")
+        result = await review_unlimited_tokens(self.session, reason, message_count, self.token_bucket.get())
+        if result is None:
             return await self.session.text("apply_unlimited_tokens.review_error")
 
         if result.approved:
@@ -1121,7 +1194,7 @@ class MessageProcessor:
             "prompt_group.state",
             mood_text,
             status_manager.get_mood_retention(),
-            mood_reason,
+            mood_reason,  # en_us / zh_tw 文案仍保留原因占位，多传的参数会被忽略
         )
 
         tiredness = round(moonlark_main.sleep_controller.tiredness * 100)
@@ -1182,7 +1255,7 @@ class MessageProcessor:
             "prompt_group.state",
             mood_text,
             status_manager.get_mood_retention(),
-            mood_reason,
+            mood_reason,  # en_us / zh_tw 文案仍保留原因占位，多传的参数会被忽略
         )
 
         tiredness = round(moonlark_main.sleep_controller.tiredness * 100)
@@ -1225,6 +1298,20 @@ class MessageProcessor:
         user = await get_user(await get_main_account(str(adapter_user_id)))
         return bool(user.get_config_key("intimate_interaction_prompt_beta", default=False))
 
+    async def is_private_face_to_face_enabled(self) -> bool:
+        """读取用户的 larkuser 设置 private_face_to_face（默认 False）
+
+        仅私聊生效。该开关目前没有用户指令入口，留给后续设置入口/管理端写入；
+        开启后 System Prompt 会切换到「面对面」场景。
+        """
+        if self.session.get_session_type() != "private":
+            return False
+        adapter_user_id = getattr(self.session, "adapter_user_id", None)
+        if not adapter_user_id:
+            return False
+        user = await get_user(await get_main_account(str(adapter_user_id)))
+        return bool(user.get_config_key("private_face_to_face", default=False))
+
     async def generate_system_prompt(self) -> OpenAIMessage:
         is_private = self.session.get_session_type() == "private"
         # Gemini 模式下图片除了内嵌进上下文，还可能因为安全策略被拦下、替换成
@@ -1241,6 +1328,8 @@ class MessageProcessor:
             session_nickname=getattr(self.session, "nickname", None),
             interaction_mode=await self.get_interaction_mode(),
             intimate_interaction_prompt_beta=await self.is_intimate_interaction_prompt_beta_enabled(),
+            private_face_to_face=await self.is_private_face_to_face_enabled(),
+            reaction_supported=not is_private and self.session.is_napcat_bot(),
         )
 
     async def generate_session_info(self) -> str:
@@ -1261,6 +1350,12 @@ class MessageProcessor:
                 group_metadata = await build_group_session_metadata(self.session.session_id)
                 if group_metadata:
                     parts.append("\n".join(group_metadata))
+                try:
+                    announcement_text = await get_announcement_meta_text(self.session.session_id)
+                    if announcement_text:
+                        parts.append(f"群公告摘要：\n{announcement_text}")
+                except Exception as e:
+                    logger.debug(f"读取群公告缓存失败: {e}")
             now = datetime.now()
             parts.append(f"当前日期：{now.strftime('%Y-%m-%d')} {get_weekday_text(now)}")
             # 天气从 LocalStore 缓存读取，每天第一次获取时刷新

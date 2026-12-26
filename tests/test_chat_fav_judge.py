@@ -134,12 +134,17 @@ def test_decide_favor_change_enforces_cooldown() -> None:
 
 def test_decide_favor_change_enforces_daily_limit() -> None:
     """当日累计变动超过上限时拒绝"""
-    from nonebot_plugin_chat.utils.fav_judge import FAV_JUDGE_DAILY_LIMIT, FavorJudgeState, decide_favor_change
+    from nonebot_plugin_chat.utils.fav_judge import (
+        FAV_JUDGE_DAILY_LIMIT,
+        FAV_JUDGE_STEP,
+        FavorJudgeState,
+        decide_favor_change,
+    )
 
     now = datetime.now()
     state = FavorJudgeState(
         last_judge_time=now - timedelta(hours=5),
-        daily_score=FAV_JUDGE_DAILY_LIMIT - 0.0004,
+        daily_score=FAV_JUDGE_DAILY_LIMIT - FAV_JUDGE_STEP,
     )
     assert decide_favor_change(2, 1.0, state, now).rejection == "daily_limit"
     assert decide_favor_change(1, 1.0, state, now).rejection is None
