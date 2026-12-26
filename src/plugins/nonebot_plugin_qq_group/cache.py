@@ -17,13 +17,14 @@
 
 """QQ 官方 Bot 群聊缓存。
 
-群成员列表接口存在分页与频率限制（60 QPM，每页最多 30 条），因此这里把接口
-结果落到数据库里做缓存，由 :mod:`nonebot_plugin_qq_group.sync` 周期性刷新，
-群聊相关功能只读缓存，避免每次都直接打接口。
+群基本信息来自 QQ 开放平台接口，缓存到数据库里并由
+:mod:`nonebot_plugin_qq_group.sync` 周期性刷新；群成员列表不再调用接口，
+改为按 lastseen 记录中近 14 天在本群发过言的活跃成员生成并写入缓存，
+群聊相关功能只读缓存。
 
 缓存同时承担两个额外职责：
 
-- 用群成员列表里的昵称补全没有昵称的用户（注册用户昵称为空时填入，
+- 用群成员昵称补全没有昵称的用户（注册用户昵称为空时填入，
   未注册用户写入 :class:`~nonebot_plugin_larkuser.models.GuestUser`）；
 - 提供「昵称 → 成员 openid」映射，供 Chat 会话解析 @ 使用。
 """
@@ -35,7 +36,6 @@ from typing import Any, Optional, Sequence
 
 from nonebot import get_bots, logger
 from nonebot.adapters.qq import Bot as QQBot
-from nonebot.exception import ActionFailed
 from nonebot_plugin_orm import get_session
 from sqlalchemy import select
 
@@ -43,8 +43,8 @@ from nonebot_plugin_larkuser.models import GuestUser, UserData
 
 from .config import config
 from .models import QQGroupInfo, QQGroupMember
-from .client import QQGroupAPIError, fetch_all_group_members, fetch_group_info
-from .fallback import fetch_group_members_from_message_summary
+from .client import QQGroupAPIError, fetch_group_info
+from .fallback import fetch_group_members_from_last_seen
 from .types import QQGroupInfo as QQGroupInfoData
 from .types import QQGroupMemberInfo
 
@@ -226,7 +226,7 @@ async def _store_members(
     members: list[QQGroupMemberInfo],
     synced_at: datetime,
 ) -> None:
-    """把全量成员列表写入缓存，并删除已经退群的成员。"""
+    """把 lastseen 活跃成员列表写入缓存，并删除超过 14 天不再活跃的成员。"""
     async with get_session() as session:
         record = await session.get(QQGroupInfo, {"group_openid": group_openid})
         if record is None:
@@ -261,7 +261,6 @@ async def _store_members(
         for member_openid, row in existing.items():
             if member_openid not in seen:
                 await session.delete(row)
-        record.member_count = len(members)
         record.members_synced_at = synced_at
         record.last_error = ""
         await session.commit()
@@ -352,33 +351,20 @@ async def get_group_member_nickname_map(group_openid: str) -> dict[str, str]:
 
 
 async def refresh_group_members(bot: QQBot, group_openid: str) -> list[QQGroupMemberInfo]:
-    """全量刷新群成员缓存（含分页、频率限制与昵称补全），返回最新成员列表。
+    """按 lastseen 近 14 天的活跃记录刷新群成员缓存，并补全昵称，返回最新成员列表。
 
-    腾讯接口因权限、配额或平台故障不可用（``ActionFailed`` 等）时，临时改用
-    Message Summary 保存的群消息还原一份活跃成员列表，接口恢复后缓存仍会被
-    下一次成功同步覆盖。
+    不再调用 QQ 开放平台的群成员列表接口：``bot`` 参数只为保持现有调用方接口
+    兼容而保留。没有近 14 天活跃记录时缓存会被清空。
     """
+    _ = bot
     async with _get_sync_lock(group_openid):
         synced_at = _now()
-        try:
-            members = await fetch_all_group_members(
-                bot,
-                group_openid,
-                max_members=config.qq_group_member_max_count,
-            )
-        except (QQGroupAPIError, ActionFailed) as e:
-            await _mark_sync_failed(group_openid, "群成员列表", str(e))
-            fallback = await fetch_group_members_from_message_summary(group_openid)
-            if fallback:
-                logger.info(
-                    f"[qq_group] 群 {group_openid} 的群成员列表接口不可用，"
-                    f"临时改用 Message Summary 的 {len(fallback)} 名活跃成员",
-                )
-                return fallback
-            return await get_cached_group_members(group_openid)
+        members = await fetch_group_members_from_last_seen(group_openid)
         await _store_members(group_openid, members, synced_at)
         updated = await fill_user_nicknames(members)
-        logger.info(f"[qq_group] 已同步 QQ 群 {group_openid} 的 {len(members)} 名成员（补全 {updated} 个昵称）")
+        logger.info(
+            f"[qq_group] 已按 lastseen 同步 QQ 群 {group_openid} 的 {len(members)} 名活跃成员（补全 {updated} 个昵称）"
+        )
         return members
 
 

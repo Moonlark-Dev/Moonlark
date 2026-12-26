@@ -155,16 +155,17 @@
 - `/sudoku redo (重做操作)`
 ## `sweet-potato`: 烫手山芋
 
-群聊 2～8 人参与的联机小游戏。山芋会不断升温，持有者每回合都要决定传给谁、还是继续捂热，小心别在手里爆炸。
+群聊 2～8 人参与的联机小游戏。山芋会不断升温，持有者每回合都要决定传给谁、继续捂热还是泼水降温，小心别在手里爆炸。
 - `/sweet-potato info (查看烫手山芋的规则介绍)`
 - `/sweet-potato rank (查看成功捂热次数排行)`
 - `/sweet-potato create (在当前群聊创建房间)`
 - `/sweet-potato join (加入当前会话的房间)`
 - `/sweet-potato start (开始游戏，仅房主可用)`
 - `/sweet-potato pass <序号|@玩家|random> (把山芋传给指定玩家)`
-- `/sweet-potato hold (捂热山芋，重新抽取爆炸概率)`
+- `/sweet-potato hold (捂热山芋，让温度更高、奖励更多)`
 - `/sweet-potato quit (退出房间；房主使用则解散房间，游戏中不可用)`
 - `/sweet-potato restart (游戏结束后在当前房间再开一把)`
+- `/sweet-potato splash (给山芋泼水，多数时候降温，也可能更烫或烫伤自己)`
 ## `tol`: 关灯挑战
 
 尝试关掉所有的灯_一盏灯被开启或关闭时它上、下、左、右边的灯的状态也会发生改变。
@@ -455,6 +456,9 @@ Moonlark 投票
 - `/chat model default [会话ID] (恢复全局默认模型 Provider，带会话ID时该会话恢复跟随全局[SU])`
 - `/chat enhance <on|off> (在群聊中开启或关闭回复增强)`
 - `/chat stream <on|off> (在私聊中开启或关闭实验性流式发送，默认关闭，与 gal-mode 互斥)`
+- `/chat admin <on|off> (开启或关闭群管理功能，需要 Moonlark 是群管理员[仅群主/管理员])`
+- `/chat announcement <on|off|refresh> (开启、关闭或刷新群公告缓存[仅群主/管理员])`
+- `/chat setting [设置项] (查看当前会话的 Chat 设置并进入设置向导)`
 - `/chat proactive <more|less|standard|off> (在私聊中查看权限并设置主动私聊档位)`
 ## `decision`: 虚假处分通知
 
@@ -583,6 +587,11 @@ Moonlark 投票
 - `/subaccount bind <子账号ID> <主账号ID> (绑定子账号)`
 - `/subaccount unbind <子账号ID> (解绑子账号)`
 - `/subaccount unbind <主账号ID> --all (解绑全部子账号)`
+## `token-usage`: Token 使用统计
+
+按应用标识统计 OpenAI 请求次数、Token 用量与缓存命中率（仅限超级用户）
+> 此指令仅 Moonlark 管理员可用。
+- `/token-usage (查看近 24 小时与近 7 天的 Token 使用统计)`
 ## `version`: 版本管理
 
 使用 git 和 nb_cli 管理版本，仅限 SUPERUSER

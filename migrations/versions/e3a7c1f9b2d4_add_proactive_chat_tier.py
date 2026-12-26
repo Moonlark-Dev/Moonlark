@@ -3,11 +3,10 @@
 - 给 ``nonebot_plugin_chat_privatechatconfig`` 添加 ``proactive_tier`` 列：
   主动私聊档位（``more`` / ``less`` / ``standard`` / ``off``），默认 ``standard``
   （见 ``utils/proactive.py``），由 ``/chat proactive`` 修改。
-- 同时合并当前仓库里并存的迁移头（签到统计、小游戏每日奖励、广播 HTTP API），
-  恢复单一 head。
+- 父迁移接在 30afa92f1869（OpenAI token 使用记录）之后，保持迁移图为单头。
 
 迁移 ID: e3a7c1f9b2d4
-父迁移: b7c1e4a9d2f5, b7f3c1a9d2e4, c9d2e5f7a1b3
+父迁移: 30afa92f1869
 创建时间: 2026-12-20 04:20:00.000000
 
 """
@@ -21,11 +20,7 @@ from alembic import op
 from sqlalchemy import inspect
 
 revision: str = "e3a7c1f9b2d4"
-down_revision: str | Sequence[str] | None = (
-    "b7c1e4a9d2f5",
-    "b7f3c1a9d2e4",
-    "c9d2e5f7a1b3",
-)
+down_revision: str | Sequence[str] | None = "30afa92f1869"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

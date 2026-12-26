@@ -18,12 +18,18 @@ from nonebot_plugin_larkutils import escape_markdown
 from nonebot_plugin_larkutils.subaccount import get_main_account
 from nonebot_plugin_openai import generate_message, get_message, get_message_text
 from nonebot_plugin_openai.types import Message as OpenAIMessage
-from nonebot_plugin_openai.utils.chat import fetch_json, fetch_message
+from nonebot_plugin_openai.utils.chat import fetch_message
 from nonebot_plugin_openai.utils.sanitize import strip_nul
 from nonebot_plugin_orm import get_session
-from pydantic import BaseModel
 
 from nonebot_plugin_chat.utils.group import LinkParser
+from nonebot_plugin_chat.utils.group_admin import (
+    get_adapter_group_id,
+    is_group_admin_feature_enabled,
+    mute_group_member,
+    unmute_group_member,
+)
+from nonebot_plugin_chat.utils.group_announcement import get_announcement_meta_text
 from nonebot_plugin_chat.utils.token_bucket import TokenBucket
 
 from ..config import config
@@ -37,7 +43,7 @@ from ..utils.image import query_image_content
 from ..utils.image_format import try_build_image_part
 from ..utils.message import MessageParser, generate_message_string
 from ..utils.note_manager import get_context_notes
-from ..utils.provider import get_model_provider
+from ..utils.provider import get_model_provider, get_sliding_window_idle_seconds
 from ..utils.simhash import build_message_fingerprint
 from ..utils.status_manager import get_status_manager
 from ..utils.sticker_manager import get_sticker_manager
@@ -52,12 +58,6 @@ from .gal_mode import BufferedMessage, GalModeManager
 from .message import MessageQueue
 from .stream_mode import StreamModeManager
 
-
-class UnlimitedTokenReviewResult(BaseModel):
-    approved: bool
-    reason: str
-
-
 if TYPE_CHECKING:
     from nonebot_plugin_chat.core.session.base import BaseSession
 
@@ -66,6 +66,10 @@ class MessageProcessor:
     # 已发送消息的 Token 退还记录最多保留多少条：撤回是一次很快的操作，
     # 没必要为整天发过的消息一直留着记录。
     SENT_MESSAGE_REFUND_LIMIT = 200
+    # 距上次分析待定笔记后累计多少条真人消息才考虑生成待定笔记
+    PENDING_NOTE_MESSAGE_THRESHOLD = 20
+    # 会话空闲达到 provider 滑动窗口触发时间的该比例时才生成（贴着前缀缓存过期前触发）
+    PENDING_NOTE_IDLE_RATIO = 0.9
 
     def __init__(self, session: "BaseSession"):
         # Chat 主模型支持图像（多模态）：图片直接嵌入上下文，不再生成 VLM 描述。
@@ -113,7 +117,13 @@ class MessageProcessor:
         self.pending_notes: dict[int, dict[str, Any]] = {}
         self._next_pending_note_id: int = 0
         self._pending_note_lock = asyncio.Lock()
-        self._shown_pending_note_ids: set[int] = set()
+        # 待定笔记的自动触发状态：累计消息数、串行执行的整理轮次与结果记录
+        self.pending_note_message_count = 0
+        self._pending_note_cycle_lock = asyncio.Lock()
+        self._pending_note_cycle_scheduled = False
+        self._pending_note_cycle_task_handle: Optional[asyncio.Task] = None
+        self._memory_round_active = False
+        self._memory_round_added_notes: list[dict[str, Any]] = []
 
     async def query_image(self, image_id: str, query_prompt: str) -> str:
         return await query_image_content(image_id, query_prompt, self.session.lang_str)
@@ -697,30 +707,33 @@ class MessageProcessor:
     ) -> str:
         """发送消息并把发送结果反馈给模型"""
         sent_msg_id = await self._deliver_message(message_content, reply_message_id, token_cost)
-        # 检查待定笔记是否有新内容
-        pending_notes_text = self._format_pending_notes_for_tool_result()
-        return (
-            await self.session.text(
-                "message.sent",
-                sent_msg_id,
-                len(message_content),
-                self.consecutive_message_count,
-                (
-                    await self.session.text("message.token", self.token_bucket.get(), token_cost)
-                    if self.session.get_session_type() == "group"
-                    else ""
-                ),
-            )
-            + pending_notes_text
-            + (await self.session.text("message.enhanced", message_content) if enhanced else "")
-        )
+        return await self.session.text(
+            "message.sent",
+            sent_msg_id,
+            len(message_content),
+            self.consecutive_message_count,
+            (
+                await self.session.text("message.token", self.token_bucket.get(), token_cost)
+                if self.session.get_session_type() == "group"
+                else ""
+            ),
+        ) + (await self.session.text("message.enhanced", message_content) if enhanced else "")
+
+    async def _is_admin_feature_enabled(self) -> bool:
+        """当前会话的群管理功能是否已开启（群聊 + 开关打开 + Moonlark 是管理员）"""
+        try:
+            if self.session.get_session_type() != "group":
+                return False
+        except Exception:
+            return False
+        return await is_group_admin_feature_enabled(getattr(self.session, "session_id", ""))
 
     async def delete_message(self, message_id: str) -> str:
-        """撤回自己刚刚发出的一条消息，并退还它实际消耗的 Token
+        """撤回自己发出的一条消息，并退还它实际消耗的 Token
 
         说错话时应该撤回重发，而不是再补一条更正：撤回后这条消息既不会留在平台上，
-        也不会留在会话的展示记录里。只能撤回本会话中自己发送的消息（消息 ID 来自
-        ``send_message`` 的返回值）。
+        也不会留在会话的展示记录里。通常只能撤回本会话中自己发送的消息（消息 ID 来自
+        ``send_message`` 的返回值）；群管理功能开启后，也可以撤回本群成员发送的消息。
 
         Args:
             message_id: 要撤回的消息 ID
@@ -731,8 +744,12 @@ class MessageProcessor:
         message_id = str(message_id).strip()
         sent_message = self.openai_messages.context.find_sent_message(message_id)
         refund = self.sent_message_refunds.get(message_id)
+        is_member_message = False
         if sent_message is None and refund is None:
-            return await self.session.text("message.delete_not_found")
+            member_message = self.openai_messages.context.find_member_message(message_id)
+            if member_message is None or not await self._is_admin_feature_enabled():
+                return await self.session.text("message.delete_not_found")
+            is_member_message = True
 
         try:
             deleted = await self._delete_platform_message(message_id)
@@ -741,6 +758,10 @@ class MessageProcessor:
             return await self.session.text("message.delete_error", str(e))
         if not deleted:
             return await self.session.text("message.delete_failed")
+
+        if is_member_message:
+            # 撤回群成员消息不退 Token，也不删除其对话上下文记录
+            return await self.session.text("message.deleted")
 
         self.sent_message_refunds.pop(message_id, None)
         if refund:
@@ -754,6 +775,78 @@ class MessageProcessor:
             )
         return result
 
+    async def _resolve_group_member_id(self, nickname: str) -> tuple[Optional[str], Optional[str]]:
+        """把群友昵称解析成当前适配器的成员 ID；失败时返回错误文案"""
+        nickname = str(nickname or "").strip().lstrip("@")
+        if not nickname:
+            return None, await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        users = await self.session.get_users()
+        member_id = users.get(nickname)
+        if member_id is None and nickname in users.values():
+            member_id = nickname
+        if not member_id:
+            return None, await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        return str(member_id), None
+
+    async def mute_member(self, nickname: str, duration_minutes: int = 10) -> str:
+        """禁言群成员（需要群管理功能已开启）
+
+        Args:
+            nickname: 要禁言的群友昵称
+            duration_minutes: 禁言时长（分钟），默认 10，最长 30 天
+
+        Returns:
+            操作结果
+        """
+        if not await self._is_admin_feature_enabled():
+            return await self.session.text("tools_desc.mute_member.admin_disabled")
+        try:
+            minutes = int(duration_minutes)
+        except (TypeError, ValueError):
+            return await self.session.text("tools_desc.mute_member.invalid_duration")
+        if minutes <= 0:
+            return await self.session.text("tools_desc.mute_member.invalid_duration")
+        minutes = min(minutes, 30 * 24 * 60)
+        member_id, error_text = await self._resolve_group_member_id(nickname)
+        if member_id is None:
+            return error_text or await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        try:
+            await mute_group_member(
+                self.session.bot,
+                get_adapter_group_id(self.session),
+                member_id,
+                minutes * 60,
+            )
+        except Exception as e:
+            logger.exception(f"[Chat] 禁言群成员 {nickname} 失败: {e}")
+            return await self.session.text("tools_desc.mute_member.failed", str(e))
+        return await self.session.text("tools_desc.mute_member.success", nickname, minutes)
+
+    async def unmute_member(self, nickname: str) -> str:
+        """解除群成员禁言（需要群管理功能已开启）
+
+        Args:
+            nickname: 要解除禁言的群友昵称
+
+        Returns:
+            操作结果
+        """
+        if not await self._is_admin_feature_enabled():
+            return await self.session.text("tools_desc.unmute_member.admin_disabled")
+        member_id, error_text = await self._resolve_group_member_id(nickname)
+        if member_id is None:
+            return error_text or await self.session.text("tools_desc.mute_member.user_not_found", nickname)
+        try:
+            await unmute_group_member(
+                self.session.bot,
+                get_adapter_group_id(self.session),
+                member_id,
+            )
+        except Exception as e:
+            logger.exception(f"[Chat] 解除群成员 {nickname} 禁言失败: {e}")
+            return await self.session.text("tools_desc.unmute_member.failed", str(e))
+        return await self.session.text("tools_desc.unmute_member.success", nickname)
+
     async def _delete_platform_message(self, message_id: str) -> bool:
         """调用平台接口删除一条消息；当前适配器不支持时返回 ``False``"""
         bot = self.session.bot
@@ -762,7 +855,7 @@ class MessageProcessor:
             return True
         if isinstance(bot, QQBot):
             if self.session.get_session_type() == "group":
-                group_openid = getattr(self.session, "adapter_group_id", None) or self.session.target.id
+                group_openid = get_adapter_group_id(self.session)
                 await bot.delete_group_message(group_openid=str(group_openid), message_id=message_id)
             else:
                 await bot.delete_c2c_message(openid=str(self.session.target.id), message_id=message_id)
@@ -922,26 +1015,10 @@ class MessageProcessor:
 
         message_count = max(1, min(message_count, 10))
 
-        recent_messages = await self.session.get_cached_messages_string(length=10, include_self_message=True)
+        from ..utils.decision_judge import review_unlimited_tokens
 
-        system_prompt = await self.session.text(
-            "apply_unlimited_tokens.review_system",
-            self.token_bucket.get(),
-            reason,
-        )
-
-        try:
-            result: UnlimitedTokenReviewResult = await fetch_json(
-                [
-                    generate_message(system_prompt, "system"),
-                    generate_message(recent_messages, "user"),
-                ],
-                UnlimitedTokenReviewResult,
-                identify="Unlimited Token Review",
-                reasoning_effort="low",
-            )
-        except Exception as e:
-            logger.exception(f"Unlimited token review failed: {e}")
+        result = await review_unlimited_tokens(self.session, reason, message_count, self.token_bucket.get())
+        if result is None:
             return await self.session.text("apply_unlimited_tokens.review_error")
 
         if result.approved:
@@ -1025,6 +1102,9 @@ class MessageProcessor:
             from .ego.moonlark_main import moonlark_main
 
             moonlark_main.on_message_received()
+            # 机器人的发言不计入待定笔记的累积消息数
+            if not msg_dict.get("is_bot", False):
+                self.pending_note_message_count += 1
 
     def get_message_content_list(self) -> list[str]:
         l = []
@@ -1114,12 +1194,10 @@ class MessageProcessor:
             "prompt_group.state",
             mood_text,
             status_manager.get_mood_retention(),
-            mood_reason,
+            mood_reason,  # en_us / zh_tw 文案仍保留原因占位，多传的参数会被忽略
         )
 
         tiredness = round(moonlark_main.sleep_controller.tiredness * 100)
-
-        pending_notes_text = self._get_pending_notes_text()
 
         return await get_message_text(
             "chat_message.md.jinja",
@@ -1131,7 +1209,7 @@ class MessageProcessor:
             note_text=await self.generate_note_text(notes),
             tiredness=tiredness,
             state=state,
-            pending_notes=pending_notes_text or None,
+            pending_notes=None,
             fake_rich_text=fake_rich_text or None,
             sender_is_bot=sender_is_bot,
         )
@@ -1177,12 +1255,10 @@ class MessageProcessor:
             "prompt_group.state",
             mood_text,
             status_manager.get_mood_retention(),
-            mood_reason,
+            mood_reason,  # en_us / zh_tw 文案仍保留原因占位，多传的参数会被忽略
         )
 
         tiredness = round(moonlark_main.sleep_controller.tiredness * 100)
-
-        pending_notes_text = self._get_pending_notes_text()
 
         # Token 池只在群聊中生效，私聊的 additional_info 不展示剩余 Token
         if self.session.get_session_type() == "group":
@@ -1199,7 +1275,7 @@ class MessageProcessor:
                 tiredness,
             )
 
-        return additional_info + (f"\n待定笔记:\n{pending_notes_text}" if pending_notes_text else "")
+        return additional_info
 
     async def get_interaction_mode(self) -> str:
         async with get_session() as db_session:
@@ -1222,6 +1298,20 @@ class MessageProcessor:
         user = await get_user(await get_main_account(str(adapter_user_id)))
         return bool(user.get_config_key("intimate_interaction_prompt_beta", default=False))
 
+    async def is_private_face_to_face_enabled(self) -> bool:
+        """读取用户的 larkuser 设置 private_face_to_face（默认 False）
+
+        仅私聊生效。该开关目前没有用户指令入口，留给后续设置入口/管理端写入；
+        开启后 System Prompt 会切换到「面对面」场景。
+        """
+        if self.session.get_session_type() != "private":
+            return False
+        adapter_user_id = getattr(self.session, "adapter_user_id", None)
+        if not adapter_user_id:
+            return False
+        user = await get_user(await get_main_account(str(adapter_user_id)))
+        return bool(user.get_config_key("private_face_to_face", default=False))
+
     async def generate_system_prompt(self) -> OpenAIMessage:
         is_private = self.session.get_session_type() == "private"
         # Gemini 模式下图片除了内嵌进上下文，还可能因为安全策略被拦下、替换成
@@ -1238,6 +1328,8 @@ class MessageProcessor:
             session_nickname=getattr(self.session, "nickname", None),
             interaction_mode=await self.get_interaction_mode(),
             intimate_interaction_prompt_beta=await self.is_intimate_interaction_prompt_beta_enabled(),
+            private_face_to_face=await self.is_private_face_to_face_enabled(),
+            reaction_supported=not is_private and self.session.is_napcat_bot(),
         )
 
     async def generate_session_info(self) -> str:
@@ -1258,6 +1350,12 @@ class MessageProcessor:
                 group_metadata = await build_group_session_metadata(self.session.session_id)
                 if group_metadata:
                     parts.append("\n".join(group_metadata))
+                try:
+                    announcement_text = await get_announcement_meta_text(self.session.session_id)
+                    if announcement_text:
+                        parts.append(f"群公告摘要：\n{announcement_text}")
+                except Exception as e:
+                    logger.debug(f"读取群公告缓存失败: {e}")
             now = datetime.now()
             parts.append(f"当前日期：{now.strftime('%Y-%m-%d')} {get_weekday_text(now)}")
             # 天气从 LocalStore 缓存读取，每天第一次获取时刷新
@@ -1327,58 +1425,134 @@ class MessageProcessor:
             )
         await self.session.add_event(event_text, "probability")
 
-    async def _inject_pending_notes_to_openai_messages(self) -> None:
-        """在上下文重置后，将待定笔记注入到 OpenAI 消息队列中"""
-        if not self.pending_notes:
-            return
-
-        lines = ["以下是需要在对话中注意的待定笔记："]
-        for note_id, note in self.pending_notes.items():
-            line = f"  [#{note_id}] {note['content']}"
-            if note.get("keywords"):
-                line += f" (关键词: {note['keywords']})"
-            lines.append(line)
-
-        self._shown_pending_note_ids.update(self.pending_notes.keys())
-        injected_text = "\n".join(lines)
-        await self.openai_messages.append_user_message(injected_text)
-        logger.info(f"[PendingNotes] 已注入 {len(self.pending_notes)} 条待定笔记到 {self.session.session_id}")
-
-    def _get_pending_notes_text(self) -> str:
-        """获取未展示过的待定笔记文本（用于附加信息）"""
-        unshown = {nid: note for nid, note in self.pending_notes.items() if nid not in self._shown_pending_note_ids}
-        if not unshown:
-            return ""
-        self._shown_pending_note_ids.update(unshown.keys())
+    def _format_pending_notes_for_event(self) -> str:
+        """把当前待定笔记渲染成供记忆整理事件使用的列表"""
         lines = []
-        for note_id, note in unshown.items():
-            line = f"  [#{note_id}] {note['content']}"
+        for note_id, note in self.pending_notes.items():
+            line = f"- #{note_id}: {note['content']}"
+            if note.get("keywords"):
+                line += f"（关键词: {note['keywords']}）"
             if note.get("name"):
-                line += f" (来源: {note['name']})"
+                line += f"（来源: {note['name']}）"
             lines.append(line)
         return "\n".join(lines)
 
-    def _format_pending_notes_for_tool_result(self) -> str:
-        """格式化未展示过的待定笔记，作为 send_message 工具结果的附加信息"""
-        unshown = {nid: note for nid, note in self.pending_notes.items() if nid not in self._shown_pending_note_ids}
-        if not unshown:
-            return ""
-        self._shown_pending_note_ids.update(unshown.keys())
-        lines = ["\n\n[待定笔记]"]
-        for note_id, note in unshown.items():
-            line = f"  #{note_id}: {note['content']}"
-            if note.get("keywords"):
-                line += f" (关键词: {note['keywords']})"
-            lines.append(line)
-        return "\n".join(lines)
+    async def _build_memory_round_event(self) -> str:
+        """构造记忆整理轮次的事件文本（包含待定笔记列表）"""
+        event_text = await self.session.text(
+            "pending_note.organize_event",
+            self._format_pending_notes_for_event(),
+        )
+        return await self.session.text(
+            "prompt.event_template",
+            datetime.now().strftime("%H:%M:%S"),
+            event_text,
+            "",
+        )
+
+    def record_memory_round_note(self, note: Any) -> None:
+        """记忆整理轮次中记录新建的笔记，供结束后推送结果事件"""
+        if not self._memory_round_active:
+            return
+        content = note.get("content") if isinstance(note, dict) else getattr(note, "content", None)
+        if not content:
+            return
+        note_id = note.get("id") if isinstance(note, dict) else getattr(note, "id", None)
+        self._memory_round_added_notes.append({"content": str(content), "id": note_id})
+
+    async def post_pending_note_result(self, added_notes: list[dict[str, Any]]) -> None:
+        """把记忆整理结果作为事件推送到原会话（trigger mode 为 none）"""
+        if added_notes:
+            lines = "\n".join(f"- {note['content']}" for note in added_notes)
+            text = await self.session.text("pending_note.organize_result", len(added_notes), lines)
+        else:
+            text = await self.session.text("pending_note.organize_result_none")
+        await self.session.post_event(text, "none")
+
+    async def is_pending_note_due(self, now: Optional[datetime] = None) -> bool:
+        """判断当前是否满足待定笔记的自动触发条件
+
+        需要同时满足：距上次分析后累计至少 ``PENDING_NOTE_MESSAGE_THRESHOLD`` 条真人
+        消息、会话空闲时间（距上次消息/事件/回复）达到 provider 滑动窗口触发时间的
+        90%。会话有排队消息、正在处理、或已有请求/整理轮次在跑时不触发。
+        """
+        if not self.enabled:
+            return False
+        if self.pending_note_message_count < self.PENDING_NOTE_MESSAGE_THRESHOLD:
+            return False
+        if self._pending_note_cycle_scheduled or self._pending_note_cycle_lock.locked():
+            return False
+        if self.openai_messages.context.locked or self.openai_messages.fetcher_lock.locked():
+            return False
+        if self._message_processing or self.session.message_queue:
+            return False
+        now = now or datetime.now()
+        idle_seconds = (now - self.session.last_activate).total_seconds()
+        window_seconds = await get_sliding_window_idle_seconds(self.session.session_id)
+        return idle_seconds >= window_seconds * self.PENDING_NOTE_IDLE_RATIO
+
+    async def maybe_start_pending_note_cycle(self) -> bool:
+        """满足条件时启动一次后台的待定笔记生成 + 记忆整理轮次"""
+        if self._pending_note_cycle_scheduled or not await self.is_pending_note_due():
+            return False
+        self._pending_note_cycle_scheduled = True
+        self._pending_note_cycle_task_handle = asyncio.create_task(self._run_pending_note_cycle_task())
+        return True
+
+    async def _run_pending_note_cycle_task(self) -> None:
+        try:
+            await self.run_pending_note_cycle()
+        finally:
+            self._pending_note_cycle_scheduled = False
+
+    async def run_pending_note_cycle(
+        self, push_result: bool = True, force_generate: bool = False
+    ) -> Optional[list[dict[str, Any]]]:
+        """生成待定笔记（若有新消息）并立即跑一轮记忆整理
+
+        Args:
+            push_result: 整理结束后是否把结果事件推送到当前会话
+            force_generate: 即使累计消息数为 0 也从最近缓存消息重新生成（手动 compact 用）
+
+        Returns:
+            本轮新增的笔记列表；没有可整理的待定笔记或请求失败时返回 None
+        """
+        async with self._pending_note_cycle_lock:
+            try:
+                if self.pending_note_message_count > 0 or force_generate:
+                    # 先清零再分析：失败时等下一个触发点（夜间重置 / 新消息），不紧循环重试
+                    self.pending_note_message_count = 0
+                    await self.analyze_pending_notes()
+                if not self.pending_notes:
+                    return None
+                event_text = await self._build_memory_round_event()
+                self._memory_round_added_notes = []
+                self._memory_round_active = True
+                try:
+                    success = await self.openai_messages.run_memory_round(event_text)
+                finally:
+                    self._memory_round_active = False
+                if not success:
+                    # 失败时保留待定笔记，下一次触发（夜间重置 / 新消息）会再整理
+                    return None
+                self.pending_notes.clear()
+                added_notes = list(self._memory_round_added_notes)
+                if push_result:
+                    try:
+                        await self.post_pending_note_result(added_notes)
+                    except Exception as e:
+                        logger.warning(f"[PendingNotes] 推送记忆整理结果失败: {e}")
+                return added_notes
+            except Exception as e:
+                logger.exception(f"[PendingNotes:{self.session.session_id}] 记忆整理流程失败: {e}")
+                return None
 
     async def analyze_pending_notes(self, chat_history: Optional[str] = None) -> None:
         """从聊天记录中提取待定笔记
 
-        生成时机与 Event 总结一致：``EventCollector`` 在每个 block 的事件总结成功后
-        把同一份 block 聊天记录传进来，两者针对同一批消息一起生成，不再按消息条数
-        单独触发。``chat_history`` 为 ``None`` 时回退到最近 50 条缓存消息
-        （``compact`` 等手动场景使用）。同一会话的分析串行执行，不会并发生成。
+        自动触发时机由 :meth:`is_pending_note_due` / :meth:`run_pending_note_cycle`
+        控制（累计消息数 + 会话空闲接近滑动窗口，或每日重置前）；``chat_history``
+        为 ``None`` 时回退到最近 50 条缓存消息。同一会话的分析串行执行，不会并发生成。
         """
         async with self._pending_note_lock:
             try:

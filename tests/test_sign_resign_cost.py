@@ -75,7 +75,7 @@ def test_resign_cost_keeps_expected_recovery_rate(missed_days: int) -> None:
 
     user = _FakeUser()
     cost = get_resign_cost(user, missed_days)
-    expected_vim = sum(_expected_sign_vim(user.level, user.fav, day) for day in range(1, missed_days + 1))
+    expected_vim = sum(_expected_sign_vim(user.level, day) for day in range(1, missed_days + 1))
 
     assert cost > 0
     assert expected_vim / cost == pytest.approx(get_resign_recovery_rate(missed_days), rel=0.01)

@@ -3,14 +3,16 @@ from __future__ import annotations
 import asyncio
 from logging import getLogger
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from nonebot.adapters import Bot, Event  # ruff: ignore[typing-only-third-party-import]
 from nonebot.adapters.qq import Bot as QQBot
 from nonebot_plugin_alconna import Alconna, Args, Button, Subcommand, UniMessage, on_alconna
 from nonebot_plugin_htmlrender import md_to_pic
 from nonebot_plugin_larklang import LangHelper
+from nonebot_plugin_larkuid.one_click import create_one_click_code
 from nonebot_plugin_larkuser import get_user, patch_matcher
-from nonebot_plugin_larkutils import create_image_markdown, get_user_id
+from nonebot_plugin_larkutils import create_image_markdown, get_user_id, is_private_message
 from nonebot_plugin_larkutils.command import get_command_prefix
 from nonebot_plugin_orm import get_session
 
@@ -157,13 +159,24 @@ async def send_history_chart(
     await trade.finish()
 
 
+def build_trade_web_url(base_url: str, code: str) -> str:
+    """为前端交易页 URL 附加一次性登录验证码参数。"""
+    encoded = quote(code, safe="")
+    if "#" in base_url:
+        prefix, fragment = base_url.split("#", 1)
+        separator = "&" if "?" in fragment else "?"
+        return f"{prefix}#{fragment}{separator}code={encoded}"
+    separator = "&" if "?" in base_url else "?"
+    return f"{base_url}{separator}code={encoded}"
+
+
 # QQ 官方适配器把「没有 row 参数的 Keyboard 段」当作一行按钮，所以每行单独 append 一个 Keyboard 段，
 # 而不是把全部按钮塞进一段再用 row 平均分行——两者渲染出来的行分组并不一样。
 # 每行最多 3 个按钮，避免按钮标签被截断。
-async def build_trade_keyboard(user_id: str) -> list[list[Button]]:
-    """交易面板键盘（3 行）：买入、卖出各一行，行情导航占一行"""
+async def build_trade_keyboard(user_id: str, web_url: Optional[str] = None) -> list[list[Button]]:
+    """交易面板键盘（3 行；私聊附带网页链接时追加第 4 行）"""
     prefix = get_command_prefix()
-    return [
+    rows = [
         [
             # 股数由用户自行填写，所以用 input 类型：点击后把 `/trade buy `、`/trade sell ` 预填进输入框，
             # 用户补上股数（买入还可填 50%、all）再发送；enter 类型会直接发出固定股数，改不了数量。
@@ -180,6 +193,9 @@ async def build_trade_keyboard(user_id: str) -> list[list[Button]]:
             Button("enter", await lang.text("button.rank", user_id), text=f"{prefix}trade rank"),
         ],
     ]
+    if web_url:
+        rows.append([Button("link", await lang.text("button.open_web", user_id), url=web_url)])
+    return rows
 
 
 async def build_trade_result_keyboard(user_id: str) -> list[list[Button]]:
@@ -232,9 +248,12 @@ async def send_plain_panel(
     user_id: str,
     panel: PanelData,
     chart: Optional[bytes],
+    web_url: Optional[str] = None,
 ) -> None:
     """纯文本面板 + K 线图，供面板图片渲染失败时回退"""
     text = await build_panel_text(user_id, panel)
+    if web_url:
+        text = f"{text}\n{await lang.text('panel.web_link', user_id, url=web_url)}"
     if chart is None:
         await trade.finish(text)
         return
@@ -254,6 +273,7 @@ async def send_panel(
     user_id: str,
     panel: PanelData,
     chart: Optional[bytes],
+    web_url: Optional[str] = None,
 ) -> None:
     """发送交易面板：QQ 官方用 markdown + 按钮，其它适配器把面板渲染成图片"""
     markdown = await build_panel_markdown(user_id, panel)
@@ -264,23 +284,25 @@ async def send_panel(
                 text = f"{text}\n\n{await create_image_markdown(chart, bot)}"
             except Exception:
                 logger.exception("发送 K 线图失败，回退到文本消息")
-        await send_trade_keyboard(bot, event, text, await build_trade_keyboard(user_id))
+        await send_trade_keyboard(bot, event, text, await build_trade_keyboard(user_id, web_url=web_url))
         return
 
     try:
         panel_image = await md_to_pic(markdown)
     except Exception:
         logger.exception("渲染交易面板失败，回退到文本消息")
-        await send_plain_panel(bot, event, user_id, panel, chart)
+        await send_plain_panel(bot, event, user_id, panel, chart, web_url=web_url)
         return
     message = UniMessage().image(raw=panel_image)
     if chart is not None:
         message = message + UniMessage().image(raw=chart)
+    if web_url:
+        message = message.text(f"\n{await lang.text('panel.web_link', user_id, url=web_url)}")
     try:
         await message.send(target=event, bot=bot)
     except Exception:
         logger.exception("发送交易面板失败，回退到文本消息")
-        await send_plain_panel(bot, event, user_id, panel, chart)
+        await send_plain_panel(bot, event, user_id, panel, chart, web_url=web_url)
         return
     await trade.finish()
 
@@ -384,7 +406,12 @@ async def send_rank_text(bot: Bot, event: Event, user_id: str, entries: list[Ran
 
 
 @trade.assign("$main")
-async def handle_trade_main(bot: Bot, event: Event, user_id: str = get_user_id()) -> None:
+async def handle_trade_main(
+    bot: Bot,
+    event: Event,
+    user_id: str = get_user_id(),
+    is_private: bool = is_private_message(),
+) -> None:
     now = now_local()
     async with market_lock:
         async with get_session() as session:
@@ -408,7 +435,11 @@ async def handle_trade_main(bot: Bot, event: Event, user_id: str = get_user_id()
             chart_day = state.day
             await session.commit()
     chart = await render_chart(user_id, chart_day, points, reference_price)
-    await send_panel(bot, event, user_id, panel, chart)
+    web_url: Optional[str] = None
+    if is_private and config.trade_web_url.strip():
+        code = await create_one_click_code(user_id, ttl_seconds=max(1, config.trade_web_code_ttl))
+        web_url = build_trade_web_url(config.trade_web_url.strip(), code)
+    await send_panel(bot, event, user_id, panel, chart, web_url=web_url)
 
 
 @trade.assign("history")

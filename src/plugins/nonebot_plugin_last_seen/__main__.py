@@ -9,6 +9,7 @@ from nonebot_plugin_larklang import LangHelper
 from nonebot_plugin_orm import get_session
 from sqlalchemy import select
 from .models import LastSeenRecord
+from .query import get_last_seen_for_user
 
 # Initialize language helper
 lang = LangHelper()
@@ -18,7 +19,7 @@ GLOBAL_SESSION_ID = "global"
 
 
 async def update_last_seen(user_id: str, session_id: str) -> None:
-    """更新用户的最后上线时间"""
+    """更新一个平台原生用户 ID（``event.get_user_id()``）的最后上线时间"""
     async with get_session() as session:
         # 查询是否已存在记录
         result = await session.execute(
@@ -44,23 +45,11 @@ async def update_last_seen(user_id: str, session_id: str) -> None:
 async def get_last_seen(user_id: str, session_id: str) -> Optional[datetime]:
     """获取用户的最后上线时间
 
-    如果用户当前在线（5分钟内有消息），返回上一次下线时间。
-    否则返回最后上线时间。
+    记录按平台原生 ID 存储，这里通过主账号汇总该用户所有平台账号的记录：
+    如果用户当前在线（5分钟内有消息），返回上一次下线时间；否则返回最后上线时间。
     """
     async with get_session() as session:
-        result = await session.execute(
-            select(LastSeenRecord).where(LastSeenRecord.user_id == user_id, LastSeenRecord.session_id == session_id)
-        )
-        record = result.scalar_one_or_none()
-        if not record:
-            return None
-
-        # 如果5分钟内有消息且有上一次记录，返回上一次下线时间
-        now = datetime.now()
-        if (now - record.last_seen).total_seconds() < 300 and record.previous_last_seen:
-            return record.previous_last_seen
-
-        return record.last_seen
+        return await get_last_seen_for_user(session, user_id, session_id)
 
 
 # Message handler to track last seen time
@@ -68,17 +57,23 @@ async def get_last_seen(user_id: str, session_id: str) -> Optional[datetime]:
 async def handle_message(
     bot: Bot,
     event: Event,
-    user_id: str = get_user_id(),
     group_id: str = get_group_id(),
     is_private: bool = is_private_message(),
 ) -> None:
-    """监听所有消息，更新用户的最后上线时间"""
+    """监听所有消息，按适配器原生用户 ID 更新最后上线时间"""
+    try:
+        platform_user_id = event.get_user_id()
+    except (ValueError, NotImplementedError):
+        return
+    if not platform_user_id:
+        return
+
     # 更新全局最后上线时间
-    await update_last_seen(user_id, GLOBAL_SESSION_ID)
+    await update_last_seen(str(platform_user_id), GLOBAL_SESSION_ID)
 
     # 如果不是私聊，更新会话内最后上线时间
     if not is_private:
-        await update_last_seen(user_id, group_id)
+        await update_last_seen(str(platform_user_id), group_id)
 
 
 # Initialize command
@@ -143,8 +138,8 @@ async def handle_lastseen(
             raw_target_user_id = str(user.result).strip()
     # 昵称要按适配器原生 ID 取（QQ 官方适配器下 At 的目标是 openid，平台接口只认它）
     nickname = await get_nickname(raw_target_user_id, bot, event)
-    # 记录以主账号 ID（QQ 号）为键存储，而 QQ 官方适配器的 At 目标 / 用户 ID 是 openid，
-    # 直接拿原生 ID 查询会读到映射前遗留的旧 openid 记录（看起来“不更新”）或查不到记录。
+    # lastseen 记录按平台原生 ID 存储、查询时按主账号汇总；先把目标解析成主账号，
+    # 这样 At 目标、直接输入的 QQ 号 / openid 都能查到同一主账号下所有平台账号的记录。
     target_user_id = await get_main_account(raw_target_user_id)
     global_info = await get_last_seen_info(sender_id, target_user_id, GLOBAL_SESSION_ID, "global")
 

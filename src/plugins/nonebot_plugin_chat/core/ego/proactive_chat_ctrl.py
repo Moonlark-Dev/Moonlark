@@ -131,6 +131,13 @@ class ProactiveChatController:
             return
 
         try:
+            if config.proactive_chat_continue_enabled:
+                try:
+                    if await self._try_continue_chat():
+                        # 继续聊占用了本时段的主动私聊名额，不再进行常规主动私聊
+                        return
+                except Exception as e:
+                    logger.exception(f"[ProactiveChat] 继续聊检查失败: {e}")
             candidates, skipped = await self._get_candidates()
             if not candidates:
                 self._record(stage="no_candidates", skipped=skipped)
@@ -168,6 +175,124 @@ class ProactiveChatController:
         except Exception as e:
             logger.exception(f"[ProactiveChat] 检查失败: {e}")
             self._record(stage="error", error=str(e))
+
+    async def _try_continue_chat(self) -> bool:
+        """尝试向最近聊得较多的好友发起一次「继续聊」主动私聊
+
+        这类用户通常刚私聊过、处于用户静默期内，因此这里不应用静默期限制；其他主动
+        私聊门槛（好感度、上次主动私聊冷却、连续未回复、bot 可用、私聊开关）仍然生效。
+        是否发送由 Decisions API 判断，好感度越低判定越保守。
+
+        Returns:
+            是否已经成功发送了一次「继续聊」主动私聊（会占用本时段的主动私聊名额）
+        """
+        from nonebot_plugin_larkuser.utils.user import get_user
+
+        from ...utils.group import get_private_chat_enabled
+        from .proactive_continue import (
+            CONTINUE_CHAT_WINDOW_HOURS,
+            build_continue_topic,
+            get_recent_private_conversation,
+            has_enough_recent_chat,
+            judge_continue_topic,
+        )
+
+        now = datetime.now().timestamp()
+        window_start = now - CONTINUE_CHAT_WINDOW_HOURS * 3600
+        available_bots = await self._get_available_bot_ids()
+        async with get_session() as db_session:
+            all_sessions = (await db_session.execute(select(PrivateChatSession))).scalars().all()
+
+        candidates: list[dict[str, Any]] = []
+        for session in all_sessions:
+            if available_bots is not None and session.bot_id not in available_bots:
+                continue
+            # 最近一条消息早于统计窗口，不可能在窗口内聊过较多内容
+            if not session.last_message_time or session.last_message_time < window_start:
+                continue
+            user = await get_user(session.user_id)
+            fav_display = user.get_display_fav()
+            cooldown_hours = get_cooldown_hours(fav_display)
+            # 与常规主动私聊一致：好感度过低或未建立好感度时不允许主动私聊
+            if fav_display <= 0 or cooldown_hours == float("inf"):
+                continue
+            # 处于上次主动私聊的分级冷却期内
+            if (
+                session.last_proactive_message_time is not None
+                and now - session.last_proactive_message_time < cooldown_hours * 3600
+            ):
+                continue
+            # 连续多次未回复主动私聊，不再发起
+            if session.unreplied_count >= MAX_UNREPLIED_COUNT:
+                continue
+            conversation = await get_recent_private_conversation(session.session_key, now)
+            if conversation is None or not has_enough_recent_chat(conversation):
+                continue
+            # 用户关闭了私聊 Chat 时不能再主动发起
+            if not await get_private_chat_enabled(session.user_id):
+                continue
+            candidates.append(
+                {
+                    "user_id": session.user_id,
+                    "nickname": user.get_nickname(),
+                    "fav": fav_display,
+                    "fav_level": await user.get_fav_level(),
+                    "last_message_time": session.last_message_time,
+                    "conversation": conversation,
+                },
+            )
+
+        if not candidates:
+            return False
+        # 好感度高的优先；同好感度下最近聊过的优先
+        candidates.sort(key=lambda item: (item["fav"], item["conversation"].last_message_time), reverse=True)
+        self._record(
+            stage="continue_candidates",
+            candidates_count=len(candidates),
+            candidates=[item["nickname"] for item in candidates],
+        )
+        lang_str = getattr(self.moonlark_main, "lang_str", "zh_hans")
+        for candidate in candidates:
+            nickname = candidate["nickname"]
+            conversation = candidate["conversation"]
+            try:
+                worthwhile = await judge_continue_topic(
+                    conversation,
+                    nickname=nickname,
+                    favorability=candidate["fav"],
+                    favorability_level=candidate["fav_level"],
+                    lang_str=lang_str,
+                )
+            except Exception as e:
+                logger.warning(f"[ProactiveChat] 继续聊判定异常（{nickname}）: {e}")
+                continue
+            if not worthwhile:
+                self._record(stage="continue_decision", nickname=nickname, continue_chat=False)
+                continue
+            topic = build_continue_topic(conversation)
+            decision = ProactiveDecision(skip=False, target_nickname=nickname, topic=topic)
+            result = await self._send_proactive(
+                decision,
+                {
+                    candidate["user_id"]: {
+                        "nickname": nickname,
+                        "fav": candidate["fav"],
+                        "last_message_time": candidate["last_message_time"],
+                    },
+                },
+                ignore_user_active=True,
+            )
+            sent = result.startswith("已向 ")
+            self._record(
+                stage="continue_send",
+                nickname=nickname,
+                topic=topic,
+                sent=sent,
+                result=result,
+            )
+            if sent:
+                return True
+        return False
 
     async def _get_candidates(self) -> tuple[dict[str, dict], dict[str, int]]:
         """筛选本次可以发起主动私聊的候选人
@@ -295,11 +420,20 @@ class ProactiveChatController:
         event_collector.advance_decision_cursor()
         return decision
 
-    async def _send_proactive(self, decision: ProactiveDecision, candidates: dict[str, dict]) -> str:
+    async def _send_proactive(
+        self,
+        decision: ProactiveDecision,
+        candidates: dict[str, dict],
+        *,
+        ignore_user_active: bool = False,
+    ) -> str:
         """向决策选中的用户发送主动私聊
 
         只允许向本次筛选出的候选人发送，并在真正发送前重新确认 bot 是否可用、
         用户是否刚私聊过，避免 LLM 编造昵称或决策期间状态变化后仍然打扰对方。
+
+        ``ignore_user_active`` 为 True 时不检查用户静默期：这供「继续聊」使用，
+        它本来就是因为对方刚聊过较多内容才发起的。
         """
         from nonebot import get_bot
 
@@ -328,7 +462,7 @@ class ProactiveChatController:
                 f"[ProactiveChat] bot {chat_session.bot_id} 当前不可用，跳过用户 {chat_session.user_id} 的主动私聊",
             )
             return f"{decision.target_nickname} 没有可用的 bot 在线"
-        if is_user_recently_active(chat_session):
+        if not ignore_user_active and is_user_recently_active(chat_session):
             logger.info(f"[ProactiveChat] 用户 {decision.target_nickname} 刚刚私聊过，跳过本次主动私聊")
             return f"用户 {decision.target_nickname} 刚刚私聊过，已跳过"
 
