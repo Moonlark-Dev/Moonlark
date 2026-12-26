@@ -3859,7 +3859,7 @@ typing-extensions = ">=4.0.0,<5.0.0"
 
 [[package]]
 name = "nonebot-adapter-qq"
-version = "1.7.3"
+version = "1.7.4"
 description = "QQ adapter for nonebot2"
 optional = false
 python-versions = ">=3.10, <4"
@@ -3868,7 +3868,7 @@ files = []
 develop = false
 
 [package.dependencies]
-cryptography = ">=43.0.3,<49.0.0"
+cryptography = ">=43.0.3,<52.0.0"
 nonebot2 = ">=2.5.0,<3"
 pydantic = ">=1.10.0,!=2.5.0,!=2.5.1,<3.0.0"
 typing-extensions = ">=4.4.0,<5.0.0"
@@ -3878,7 +3878,7 @@ yarl = ">=1.23.0,<2"
 type = "git"
 url = "https://github.com/Moonlark-Dev/adapter-qq.git"
 reference = "HEAD"
-resolved_reference = "086ca94c2459183f91027e1bdd10f462033c7640"
+resolved_reference = "dd438d27ab20732c83a3906f52d1730e1d394031"
 
 [[package]]
 name = "nonebot-plugin-alconna"
