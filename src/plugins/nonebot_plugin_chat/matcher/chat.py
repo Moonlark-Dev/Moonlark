@@ -189,10 +189,14 @@ class CommandHandler:
         await self.matcher.finish("\n".join(session.tool_calls_history))
 
     async def handle_reset(self) -> None:
-        """重置会话：不带参数时重置当前会话，指定会话 ID 时仅超级用户可用"""
+        """重置会话：不带参数时重置当前会话，指定会话 ID 时仅超级用户可用
+
+        用户主动重置会同时遗忘该会话已生成的事件摘要，否则新上下文的元数据仍会注入
+        重置前的「此前的事件」，模型看起来还记得原来的对话。
+        """
         target_session_id = self.argv[1] if len(self.argv) > 1 else ""
         if not target_session_id:
-            result = await reset_session(self.group_id)
+            result = await reset_session(self.group_id, forget_events=True)
             if result:
                 await lang.finish("command.reset.success", self.user_id)
             else:
@@ -202,7 +206,7 @@ class CommandHandler:
         if not await is_superuser(self.event, self.bot):
             await lang.finish("command.reset.no_permission", self.user_id)
 
-        if await reset_session(target_session_id):
+        if await reset_session(target_session_id, forget_events=True):
             await lang.finish("command.reset.session_success", self.user_id, target_session_id)
         else:
             await lang.finish("command.reset.session_not_found", self.user_id, target_session_id)
