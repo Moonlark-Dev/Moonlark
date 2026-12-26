@@ -19,12 +19,15 @@ if TYPE_CHECKING:
     from .moonlark_main import MoonlarkMain
 
 from ...config import config
-from ...models import PrivateChatSession, ProactiveChatRecord
+from ...models import PrivateChatConfig, PrivateChatSession, ProactiveChatRecord
+from ...utils.proactive import (
+    DEFAULT_PROACTIVE_TIER,
+    get_cooldown_hours,
+    normalize_tier,
+)
 
 PROACTIVE_CHECK_INTERVAL = 3600
 
-# 分级冷却时间（小时）：好感度越高，冷却越短（已在原有基础上整体延长一倍）
-COOLDOWN_TIERS = (0.301, 24.0), (0.151, 48.0), (0.051, 72.0)
 # 连续未回复主动私聊达到该次数后不再发起
 MAX_UNREPLIED_COUNT = 2
 # 决策历史保留条数（供 chat-monitor 展示）
@@ -57,17 +60,6 @@ async def get_available_bot_ids() -> Optional[set[str]]:
         except Exception as e:
             logger.warning(f"[ProactiveChat] 获取 bot {bot_id} 状态失败: {e}")
     return available
-
-
-def get_cooldown_hours(favorability: float) -> float:
-    """根据好感度获取主动私聊冷却时间（小时）
-
-    好感度 < 0.051 时不允许主动私聊，返回无限大。
-    """
-    for threshold, hours in COOLDOWN_TIERS:
-        if favorability >= threshold:
-            return hours
-    return float("inf")
 
 
 def get_user_active_cooldown_hours() -> float:
@@ -312,11 +304,19 @@ class ProactiveChatController:
 
         candidates: dict[str, dict] = {}
         skipped = {"favorability": 0, "cooldown": 0, "user_active": 0, "unreplied": 0}
+        disabled_count = 0
         now = datetime.now().timestamp()
         available_bots = await self._get_available_bot_ids()
         unavailable_users: list[str] = []
         async with get_session() as db_session:
             all_sessions = (await db_session.execute(select(PrivateChatSession))).scalars().all()
+            all_configs = (await db_session.execute(select(PrivateChatConfig))).scalars().all()
+        # 用户未配置过时按默认档位处理；配置表的 proactive_tier 由 /chat proactive 修改
+        tier_by_user = {
+            config.user_id: normalize_tier(getattr(config, "proactive_tier", None))
+            for config in all_configs
+            if getattr(config, "user_id", None) is not None
+        }
 
         for session in all_sessions:
             # 记录对应的 bot 当前不可用（未连接或状态异常）时无法发送主动私聊，不作为候选
@@ -325,10 +325,16 @@ class ProactiveChatController:
                 continue
             user = await get_user(session.user_id)
             nickname = user.get_nickname()
-            fav = user.get_display_fav()
-            cooldown_hours = get_cooldown_hours(fav)
+            tier = tier_by_user.get(session.user_id, DEFAULT_PROACTIVE_TIER)
+            if tier == "off":
+                disabled_count += 1
+                continue
+            # 冷却规则按原始好感度（0~1）判定；展示给决策提示词的仍是放大后的展示值
+            favorability = user.get_fav() if hasattr(user, "get_fav") else user.get_display_fav()
+            display_fav = user.get_display_fav() if hasattr(user, "get_display_fav") else round(favorability * 1000)
+            cooldown_hours = get_cooldown_hours(favorability, tier)
             # 好感度过低或未建立好感度，不允许主动私聊
-            if fav <= 0 or cooldown_hours == float("inf"):
+            if favorability <= 0 or cooldown_hours == float("inf"):
                 skipped["favorability"] += 1
                 continue
             # 处于分级冷却期内，不参与候选
@@ -347,9 +353,11 @@ class ProactiveChatController:
                 continue
             candidates[session.user_id] = {
                 "nickname": nickname,
-                "fav": fav,
+                "fav": display_fav,
                 "last_message_time": session.last_message_time,
             }
+        if disabled_count:
+            skipped["off"] = disabled_count
         if unavailable_users:
             # 记录因 bot 不可用而跳过的用户，供 chat-monitor 排查
             self._record(stage="bot_unavailable", users=unavailable_users)

@@ -180,6 +180,8 @@ class PrivateChatConfig(Model):
     gal_mode: Mapped[bool] = mapped_column(Boolean(), default=False, server_default=false())
     # 私聊流式发送开关（实验性功能），默认关闭；与 gal_mode 互斥（见 core/stream_mode.py）
     stream: Mapped[bool] = mapped_column(Boolean(), default=False, server_default=false())
+    # 主动私聊档位：more / less / standard / off，默认 standard（见 utils/proactive.py）
+    proactive_tier: Mapped[str] = mapped_column(String(16), default="standard", server_default="standard")
 
 
 class ChatGlobalSetting(Model):

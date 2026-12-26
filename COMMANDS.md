@@ -433,7 +433,7 @@ Moonlark 投票
 - `/cave-prompt on|off (开启/关闭私聊图片投稿询问)`
 ## `chat`: 主动水群
 
-基于 LLM 的主动水群功能，可以尝试用于活跃群气氛。（启用后将会收集、处理、并储存启用群聊的聊天记录和群员的昵称；在私聊中使用 chat on / chat off 可以开关私聊 Chat）在群聊中可通过 chat enhance 开关启用回复增强：开启后 Moonlark 发送的每条消息都会先按当前 Chat 提示词与最近对话重写一次（仅 OpenAI Provider 生效）。私聊中可用 chat stream 开启实验性的流式发送（默认关闭），回复会随模型输出逐字出现，与 gal-mode 互斥。
+基于 LLM 的主动水群功能，可以尝试用于活跃群气氛。（启用后将会收集、处理、并储存启用群聊的聊天记录和群员的昵称；在私聊中使用 chat on / chat off 可以开关私聊 Chat）在群聊中可通过 chat enhance 开关启用回复增强：开启后 Moonlark 发送的每条消息都会先按当前 Chat 提示词与最近对话重写一次（仅 OpenAI Provider 生效）。私聊中可用 chat stream 开启实验性的流式发送（默认关闭），回复会随模型输出逐字出现，与 gal-mode 互斥。私聊中可用 chat proactive 查看权限并调整主动私聊档位（more / less / standard / off）。
 - `/chat switch (切换功能启用状态)`
 - `/chat on (启用功能)`
 - `/chat off (禁用功能)`
@@ -459,6 +459,7 @@ Moonlark 投票
 - `/chat admin <on|off> (开启或关闭群管理功能，需要 Moonlark 是群管理员[仅群主/管理员])`
 - `/chat announcement <on|off|refresh> (开启、关闭或刷新群公告缓存[仅群主/管理员])`
 - `/chat setting [设置项] (查看当前会话的 Chat 设置并进入设置向导)`
+- `/chat proactive <more|less|standard|off> (在私聊中查看权限并设置主动私聊档位)`
 ## `decision`: 虚假处分通知
 
 根据群内最近 300 条消息，对指定群员生成一份符合公文格式的虚假处分通知（整活用）。

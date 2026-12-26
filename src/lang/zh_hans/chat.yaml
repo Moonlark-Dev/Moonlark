@@ -118,7 +118,7 @@ command:
   switch_private:
     enabled: 私聊 Chat 功能已启用
     disabled: 私聊 Chat 功能已禁用
-  private_only_switch: 私聊中仅支持 chat stream / chat on / chat off / chat switch / chat reset / chat setting 命令。
+  private_only_switch: 私聊中仅支持 chat stream / chat proactive / chat on / chat off / chat switch / chat reset / chat setting 命令。
   stream:
     private_only: 流式发送（实验性功能）仅支持在私聊中使用（{__prefix__}chat stream on|off）。
     enabled: 已开启私聊流式发送（实验性功能，可能出现消息重复等问题）。
@@ -126,6 +126,23 @@ command:
     current_on: 当前私聊流式发送已开启（实验性功能），使用 {__prefix__}chat stream off 关闭。
     current_off: 当前私聊流式发送已关闭（实验性功能，默认关闭），使用 {__prefix__}chat stream on 开启。
     enabled_gal_disabled: 已开启私聊流式发送（实验性功能），同时关闭了私聊备选回复（两者互斥）。
+  proactive:
+    private_only: 主动私聊档位仅支持在私聊中设置（{__prefix__}chat proactive <more|less|standard|off>）。
+    tier:
+      more: 更多
+      less: 更少
+      standard: 标准
+      off: 关闭
+    current: 当前主动私聊档位：{}（{}）。
+    cooldown: 按当前好感度，主动私聊冷却时间：{}。
+    cooldown_hours: "{} 小时"
+    cooldown_infinite: 不主动私聊
+    more_allowed: 当前可以选择 more 档位。
+    more_denied: 当前好感度不足，暂时不能选择 more 档位（需要好感度 {} 及以上）。
+    usage: 使用 {__prefix__}chat proactive <more|less|standard|off> 修改档位（more 更频繁，less 更少打扰，off 关闭主动私聊）。
+    invalid: 无效的主动私聊档位：{}。可选值：{}
+    changed: 已将主动私聊档位设置为 {}（{}）。
+    unchanged: 主动私聊档位已经是 {}（{}），无需修改。
   gal_mode:
     private_only: 私聊中才能使用 {__prefix__}gal-mode 指令。
     enabled: 已开启私聊备选回复。
@@ -280,7 +297,7 @@ command:
       • 平均抓取用时: {} ({} 次)
       • 平均回应用时: {} ({} 次)
 help:
-  details: 基于 LLM 的主动水群功能，可以尝试用于活跃群气氛。（启用后将会收集、处理、并储存启用群聊的聊天记录和群员的昵称；在私聊中使用 chat on / chat off 可以开关私聊 Chat）在群聊中可通过 chat enhance 开关启用回复增强：开启后 Moonlark 发送的每条消息都会先按当前 Chat 提示词与最近对话重写一次（仅 OpenAI Provider 生效）。私聊中可用 chat stream 开启实验性的流式发送（默认关闭），回复会随模型输出逐字出现，与 gal-mode 互斥。
+  details: 基于 LLM 的主动水群功能，可以尝试用于活跃群气氛。（启用后将会收集、处理、并储存启用群聊的聊天记录和群员的昵称；在私聊中使用 chat on / chat off 可以开关私聊 Chat）在群聊中可通过 chat enhance 开关启用回复增强：开启后 Moonlark 发送的每条消息都会先按当前 Chat 提示词与最近对话重写一次（仅 OpenAI Provider 生效）。私聊中可用 chat stream 开启实验性的流式发送（默认关闭），回复会随模型输出逐字出现，与 gal-mode 互斥。私聊中可用 chat proactive 查看权限并调整主动私聊档位（more / less / standard / off）。
   description: 主动水群
   usage1: chat switch (切换功能启用状态)
   usage2: chat on (启用功能)
@@ -307,6 +324,7 @@ help:
   usage23: chat admin <on|off> (开启或关闭群管理功能，需要 Moonlark 是群管理员[仅群主/管理员])
   usage24: chat announcement <on|off|refresh> (开启、关闭或刷新群公告缓存[仅群主/管理员])
   usage25: chat setting [设置项] (查看当前会话的 Chat 设置并进入设置向导)
+  usage26: chat proactive <more|less|standard|off> (在私聊中查看权限并设置主动私聊档位)
 
 help_gal_mode:
   description: 私聊备选回复
