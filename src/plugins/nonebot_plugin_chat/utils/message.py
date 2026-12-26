@@ -19,6 +19,7 @@ from nonebot_plugin_alconna import (
     Reply,
     Reference,
     File,
+    Video,
     image_fetch,
     get_message_id,
 )
@@ -138,7 +139,7 @@ class MessageParser:
             return await self.parse_face(segment.id or "")
         elif isinstance(segment, Image):
             return await self.parse_image(segment)
-        elif isinstance(segment, File):
+        elif isinstance(segment, (File, Video)):
             file_type, file_name, description = await get_file_summary(segment, self.event, self.bot, self.state)
             if file_type == "video":
                 return await lang.text("parser.video", self.user_id, file_name, description)
