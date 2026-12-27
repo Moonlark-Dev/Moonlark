@@ -412,8 +412,27 @@ class ProactiveChatController:
         cursor = event_collector.get_decision_cursor()
         excluded_sessions = await self._get_non_candidate_private_session_keys(candidates)
         events_text = await event_collector.get_events_summary_since(cursor, exclude_session_ids=excluded_sessions)
-        notes_text = await self.moonlark_main.get_relevant_notes()
         recent_sends_text = await self._get_recent_sends()
+        current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        # 先用不含备忘录的模板渲染一次决策上下文，作为笔记筛选的上下文；system 消息不参与筛选。
+        # 不能把备忘录本身放进筛选上下文，否则每条笔记的正文/关键词都会自我匹配。
+        context_messages = await get_messages(
+            "proactive_chat",
+            friends=friend_list,
+            plan=plan_text,
+            events=events_text,
+            notes="",
+            recent_sends=recent_sends_text,
+            current_time=current_time,
+        )
+        context_text = "\n".join(
+            str(message.get("content", "")) for message in context_messages if message.get("role") != "system"
+        )
+        candidate_nicknames = [info["nickname"] for info in candidates.values()]
+        notes_text = await self.moonlark_main.get_relevant_notes(
+            context_text=context_text,
+            candidate_nicknames=candidate_nicknames,
+        )
         messages = await get_messages(
             "proactive_chat",
             friends=friend_list,
@@ -421,7 +440,7 @@ class ProactiveChatController:
             events=events_text,
             notes=notes_text,
             recent_sends=recent_sends_text,
-            current_time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            current_time=current_time,
         )
         try:
             decision = await fetch_json(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
@@ -16,6 +17,8 @@ def _note(
     keywords: str = "",
     private: bool = False,
     note_id: int = 1,
+    created_time: float = 0.0,
+    content: str = "内容",
 ) -> SimpleNamespace:
     return SimpleNamespace(
         id=note_id,
@@ -23,8 +26,8 @@ def _note(
         subject=subject,
         keywords=keywords,
         private=private,
-        content="内容",
-        created_time=0.0,
+        content=content,
+        created_time=created_time,
         expire_time=None,
     )
 
@@ -112,6 +115,77 @@ def test_keyword_matching_is_case_insensitive() -> None:
     note = _note("event", subject="", keywords="Python CI")
 
     assert note_matches_chat(note, "python 和 ci 都挂了") is True
+
+
+def test_proactive_event_recalls_when_recent_or_any_keyword_matches() -> None:
+    from nonebot_plugin_chat.utils.note_manager import note_matches_proactive_chat
+
+    now = 1_700_000_000.0
+    fresh = _note("event", keywords="", created_time=now - 23 * 3600)
+    old = _note("event", keywords="Saturday game", created_time=now - 25 * 3600)
+    old_without_keywords = _note("event", keywords="", created_time=now - 25 * 3600)
+    old_with_subject = _note("event", subject="小明", keywords="", created_time=now - 25 * 3600)
+
+    # 近 1 天新增的 event 无论关键词/上下文都保留
+    assert note_matches_proactive_chat(fresh, "完全无关", ["小红"], now=now) is True
+    # 旧 event 只要任意一个关键词出现在决策上下文中就保留（不要求两个，也不看中心词）
+    assert note_matches_proactive_chat(old, "今晚 Saturday 一起", ["小红"], now=now) is True
+    assert note_matches_proactive_chat(old, "今晚随便聊聊", ["小红"], now=now) is False
+    assert note_matches_proactive_chat(old_without_keywords, "今晚 Saturday", ["小红"], now=now) is False
+    assert note_matches_proactive_chat(old_with_subject, "小明 小红", ["小红"], now=now) is False
+
+
+def test_proactive_profile_notes_require_candidate_subject() -> None:
+    from nonebot_plugin_chat.utils.note_manager import note_matches_proactive_chat
+
+    now = 1_700_000_000.0
+    for note_type in ("user", "basic_info", "prompt"):
+        note = _note(note_type, subject="小明", keywords="篮球", created_time=now - 48 * 3600)
+        # 中心词在候选人之中即保留，不要求关键词或上下文命中
+        assert note_matches_proactive_chat(note, "无关上下文", ["小明"], now=now) is True
+        assert note_matches_proactive_chat(note, "无关上下文", ["小红"], now=now) is False
+        # 中心词/关键词出现在上下文也不能替代「是候选人」这个条件
+        assert note_matches_proactive_chat(note, "小明 篮球", ["小红"], now=now) is False
+        assert note_matches_proactive_chat(note, "", [""], now=now) is False
+
+    # 候选人昵称比较忽略大小写与首尾空白
+    note = _note("user", subject="PythonFan")
+    assert note_matches_proactive_chat(note, "", [" pythonfan "], now=now) is True
+
+
+async def test_get_relevant_notes_filters_for_proactive_decision() -> None:
+    from nonebot_plugin_chat.core.ego.moonlark_main import MoonlarkMain
+    from nonebot_plugin_chat.utils import note_manager as note_manager_module
+
+    now = time.time()
+    notes = [
+        _note("event", keywords="", note_id=1, created_time=now - 3600, content="近一天事件"),
+        _note("event", keywords="python", note_id=2, created_time=now - 48 * 3600, content="关键词命中事件"),
+        _note("event", keywords="无关", note_id=3, created_time=now - 48 * 3600, content="无关旧事件"),
+        _note("user", subject="小明", note_id=4, created_time=now - 48 * 3600, content="候选人画像"),
+        _note("basic_info", subject="小红", note_id=5, created_time=now - 48 * 3600, content="非候选人画像"),
+        _note("prompt", subject="小明", note_id=6, created_time=now - 48 * 3600, content="候选人提示"),
+    ]
+    manager = SimpleNamespace(get_notes=AsyncMock(return_value=notes))
+    fake_self = SimpleNamespace(state={"injected_note_ids": []})
+
+    with patch.object(note_manager_module, "NoteManager", return_value=manager):
+        filtered = await MoonlarkMain.get_relevant_notes(
+            fake_self,
+            context_text="今天聊聊 python",
+            candidate_nicknames=["小明"],
+        )
+        unfiltered = await MoonlarkMain.get_relevant_notes(fake_self)
+
+    assert "近一天事件" in filtered
+    assert "关键词命中事件" in filtered
+    assert "候选人画像" in filtered
+    assert "候选人提示" in filtered
+    assert "无关旧事件" not in filtered
+    assert "非候选人画像" not in filtered
+    # 不传上下文时保持原行为（planner 等仍拿到全部非私密备忘录）
+    for content in ("无关旧事件", "非候选人画像"):
+        assert content in unfiltered
 
 
 async def test_filter_note_skips_private_notes_from_other_contexts() -> None:
