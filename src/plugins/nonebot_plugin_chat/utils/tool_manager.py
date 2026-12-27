@@ -536,7 +536,7 @@ class ToolManager:
     async def query_memory(
         self,
         query: str,
-        range: Optional[int] = None,  # ruff: ignore[builtin-argument-shadowing]
+        range: Optional[int] = None,  # ruff: ignore[builtin-parameter-shadowing]
     ) -> str:
         """检索 Moonlark 的记忆（note、会话 topic/事件、博客、聊天记录等）
 

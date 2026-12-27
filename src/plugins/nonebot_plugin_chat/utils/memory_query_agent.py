@@ -309,7 +309,7 @@ class MemoryQueryAgent:
     async def query_memory(
         self,
         query: str,
-        range: Optional[int] = None,  # ruff: ignore[builtin-argument-shadowing]
+        range: Optional[int] = None,  # ruff: ignore[builtin-parameter-shadowing]
     ) -> str:
         """主模型调用的入口：受理请求并转到后台执行"""
         query = (query or "").strip()
@@ -336,7 +336,7 @@ class MemoryQueryAgent:
     async def run_query(
         self,
         query: str,
-        range: Optional[int],  # ruff: ignore[builtin-argument-shadowing]
+        range: Optional[int],  # ruff: ignore[builtin-parameter-shadowing]
     ) -> None:
         """后台执行查询，并把结果或失败信息作为事件汇报给会话"""
         start_time = time.monotonic()
@@ -386,7 +386,7 @@ class MemoryQueryAgent:
     async def fetch_answer(
         self,
         query: str,
-        range: Optional[int] = None,  # ruff: ignore[builtin-argument-shadowing]
+        range: Optional[int] = None,  # ruff: ignore[builtin-parameter-shadowing]
     ) -> str:
         if not self.functions:
             await self.setup()
@@ -498,7 +498,7 @@ class MemoryQueryAgent:
     async def build_initial_context(
         self,
         query: str,
-        range: Optional[int],  # ruff: ignore[builtin-argument-shadowing]
+        range: Optional[int],  # ruff: ignore[builtin-parameter-shadowing]
     ) -> dict[str, str]:
         """收集 Agent 初始化时的上下文"""
         matched, keyword_matched = await self._get_initial_notes(query)
