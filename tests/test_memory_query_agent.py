@@ -211,10 +211,12 @@ async def test_query_memory_reuses_running_task_for_same_query_and_range() -> No
 
     assert agent.tasks[("同一个问题", 3)] is first_task
     assert ("同一个问题", 7) in agent.tasks
-    assert fetch_calls == 2
+    tasks = list(agent.tasks.values())
 
     release.set()
-    await asyncio.wait_for(asyncio.gather(*agent.tasks.values()), timeout=1)
+    await asyncio.wait_for(asyncio.gather(*tasks), timeout=1)
+    # 重复调用复用任务：3 天范围只起一次，7 天范围另起一次
+    assert fetch_calls == 2
 
 
 async def test_query_memory_failure_and_empty_query() -> None:
