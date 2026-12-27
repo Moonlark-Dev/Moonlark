@@ -385,6 +385,22 @@ class ProactiveChatController:
             lines.append(f"- [{record.sent_at.strftime('%m-%d %H:%M')}] 给 {target}: {record.content}")
         return "\n".join(lines)
 
+    async def _get_non_candidate_private_session_keys(self, candidates: dict[str, dict]) -> set[str]:
+        """获取不在本次候选名单中的私聊会话 key
+
+        主动私聊决策的「当天各会话的事件和话题」只应包含群聊与候选人的私聊：
+        其他私聊会话与本次决策无关，不应把对方的内容递给模型。
+        """
+        async with get_session() as db_session:
+            rows = (
+                await db_session.execute(
+                    select(PrivateChatSession.session_key, PrivateChatSession.user_id).where(
+                        PrivateChatSession.user_id.notin_(list(candidates)),
+                    ),
+                )
+            ).all()
+        return {session_key for session_key, _ in rows}
+
     async def _llm_decide(self, candidates: dict[str, dict]) -> Optional[ProactiveDecision]:
         from .event_collector import event_collector
 
@@ -394,7 +410,8 @@ class ProactiveChatController:
         await event_collector.flush_pending()
         # 只取上次决策之后新产生的事件，避免重复喂入已经决策过的旧事件
         cursor = event_collector.get_decision_cursor()
-        events_text = await event_collector.get_events_summary_since(cursor)
+        excluded_sessions = await self._get_non_candidate_private_session_keys(candidates)
+        events_text = await event_collector.get_events_summary_since(cursor, exclude_session_ids=excluded_sessions)
         notes_text = await self.moonlark_main.get_relevant_notes()
         recent_sends_text = await self._get_recent_sends()
         messages = await get_messages(

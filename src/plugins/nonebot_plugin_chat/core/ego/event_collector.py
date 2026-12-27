@@ -299,12 +299,18 @@ class EventCollector:
         """推进决策游标，默认推进到当前时间"""
         self._decision_cursor = cursor or datetime.now()
 
-    async def _query_events(self, date: Optional[str], since: Optional[datetime]) -> list[SessionEvent]:
+    async def _query_events(
+        self,
+        date: Optional[str],
+        since: Optional[datetime],
+        exclude_session_ids: Optional[set[str]] = None,
+    ) -> list[SessionEvent]:
         """按日期和游标查询会话事件
 
         Args:
             date: 日期字符串 (YYYY-MM-DD)，为 None 时不限制日期
             since: 只获取此时间之后创建的事件，为 None 时不限制
+            exclude_session_ids: 要排除的会话 ID 集合，为 None 时不排除
         """
         async with get_session() as db_session:
             stmt = select(SessionEvent).order_by(SessionEvent.created_at)
@@ -312,6 +318,8 @@ class EventCollector:
                 stmt = stmt.where(SessionEvent.date == date)
             if since is not None:
                 stmt = stmt.where(SessionEvent.created_at > since)
+            if exclude_session_ids:
+                stmt = stmt.where(SessionEvent.session_id.notin_(exclude_session_ids))
             result = await db_session.execute(stmt)
             return list(result.scalars().all())
 
@@ -346,29 +354,43 @@ class EventCollector:
 
         return "\n".join(lines) if lines else "暂无事件记录。"
 
-    async def get_all_events_summary(self, date: Optional[str] = None, since: Optional[datetime] = None) -> str:
+    async def get_all_events_summary(
+        self,
+        date: Optional[str] = None,
+        since: Optional[datetime] = None,
+        exclude_session_ids: Optional[set[str]] = None,
+    ) -> str:
         """获取所有会话的事件摘要
 
         Args:
             date: 日期字符串 (YYYY-MM-DD)，默认今天
             since: 只获取此时间之后的事件，用于确保博客写完后的新事件归入下一天
+            exclude_session_ids: 要排除的会话 ID 集合，为 None 时不排除
         """
         if date is None:
             date = datetime.now().strftime("%Y-%m-%d")
-        return await self._format_events(await self._query_events(date=date, since=since), dedup_sessions=True)
+        return await self._format_events(
+            await self._query_events(date=date, since=since, exclude_session_ids=exclude_session_ids),
+            dedup_sessions=True,
+        )
 
-    async def get_events_summary_since(self, cursor: Optional[datetime]) -> str:
+    async def get_events_summary_since(
+        self,
+        cursor: Optional[datetime],
+        exclude_session_ids: Optional[set[str]] = None,
+    ) -> str:
         """获取决策游标之后新产生的所有会话事件摘要
 
         Args:
             cursor: 决策游标，为 None（进程重启或首次决策）时退回当天全部事件
+            exclude_session_ids: 要排除的会话 ID 集合，为 None 时不排除
 
         与 get_all_events_summary 不同，游标区间内不做会话去重，
         保证同一会话的每条新事件都会被交给决策。
         """
         if cursor is None:
-            return await self.get_all_events_summary()
-        events = await self._query_events(date=None, since=cursor)
+            return await self.get_all_events_summary(exclude_session_ids=exclude_session_ids)
+        events = await self._query_events(date=None, since=cursor, exclude_session_ids=exclude_session_ids)
         return await self._format_events(events, dedup_sessions=False)
 
 
