@@ -583,6 +583,13 @@ class MessageProcessor:
             ("messages_empty", len(self.openai_messages.messages) <= 0, "消息为空"),
             ("last_message_not_user", not self.openai_messages.is_last_message_from_user(), "最后一条消息不是用户"),
             ("min_messages", len(self.openai_messages.messages) < 5 and not important, "消息数量不足 5 条"),
+            (
+                "group_user_messages",
+                not important
+                and self.session.get_session_type() == "group"
+                and self.session.count_user_messages() < self.session.GROUP_PROBABILITY_MIN_USER_MESSAGES,
+                "群聊用户消息不足 5 条",
+            ),
             ("excessive_self_reply", recent_message_count > 12 and not important, "近期自回复过多"),
             ("token_insufficient", not token_check_passed and not important, "Token 不足"),
         ]

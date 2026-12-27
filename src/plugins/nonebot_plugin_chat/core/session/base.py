@@ -156,6 +156,20 @@ class BaseSession(ABC):
         """会话的消息列表（由 Chat Context 持有，这里只做转发）"""
         return self.processor.openai_messages.context.cached_messages
 
+    # 群聊概率触发回复要求的最少用户消息数（不含事件、Moonlark 自己的消息与其它机器人的消息）
+    GROUP_PROBABILITY_MIN_USER_MESSAGES = 5
+
+    def count_user_messages(self) -> int:
+        """统计会话中用户发送的消息条数
+
+        ``cached_messages`` 里同时保存了用户消息、事件（``self=True``）与 Moonlark
+        自己的消息（``self=True``），这里只统计前者；其它机器人（``is_bot=True``）
+        的发言也不算用户消息。
+        """
+        return sum(
+            1 for message in self.cached_messages if not message.get("self", False) and not message.get("is_bot", False)
+        )
+
     # interest 衰减配置
     INTEREST_HALF_LIFE = 420  # 半衰期（秒），默认 7 分钟
     INTEREST_CENTER = 0.5  # 回正中心值
