@@ -63,7 +63,6 @@ from ..utils.provider import (
     set_session_model_provider,
 )
 from ..utils.proactive import (
-    DEFAULT_PROACTIVE_TIER,
     MORE_TIER_MIN_FAVORABILITY,
     PROACTIVE_TIERS,
     can_use_tier,
@@ -183,6 +182,10 @@ class CommandHandler:
     def get_setting_keys(self) -> tuple[str, ...]:
         return PRIVATE_SETTINGS if self.is_private_chat else GROUP_SETTINGS
 
+    def get_proactive_tier(self) -> str:
+        """当前用户的主动私聊档位，未配置或旧数据时回退默认档。"""
+        return normalize_tier(getattr(self.private_config, "proactive_tier", None))
+
     def get_setting_value(self, key: str) -> str:
         if key == "switch":
             return "on" if self.is_group_enabled() else "off"
@@ -197,11 +200,15 @@ class CommandHandler:
         if key == "gal_mode":
             enabled = self.private_config is not None and bool(self.private_config.gal_mode)
             return "on" if enabled else "off"
+        if key == "proactive":
+            return self.get_proactive_tier()
         raise KeyError(key)
 
     async def get_setting_option_show(self, key: str, option: str) -> str:
         if key == "mode":
             name = await lang.text(f"command.mode.name.{option}", self.user_id)
+        elif key == "proactive":
+            name = await lang.text(f"command.proactive.tier.{option}", self.user_id)
         else:
             name = await lang.text(f"command.setting.option_{option}", self.user_id)
         return f"{option}（{name}）"
@@ -673,9 +680,7 @@ class CommandHandler:
         action = self.argv[1].strip().lower() if len(self.argv) > 1 else ""
         user = await get_user(self.user_id)
         favorability = user.get_fav()
-        current_tier = normalize_tier(
-            self.private_config.proactive_tier if self.private_config is not None else DEFAULT_PROACTIVE_TIER,
-        )
+        current_tier = self.get_proactive_tier()
         if not action:
             cooldown_hours = get_cooldown_hours(favorability, current_tier)
             cooldown_text = (

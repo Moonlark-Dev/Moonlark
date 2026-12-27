@@ -10,17 +10,20 @@ from nonebot.log import logger
 from nonebot_plugin_larkutils.escape import escape_cmd_input
 from nonebot_plugin_qq_group import ensure_group_members, get_group_member
 
+from .proactive import PROACTIVE_TIERS
+
 if TYPE_CHECKING:
     from nonebot.adapters import Bot, Event
 
 GROUP_SETTINGS = ("switch", "mode", "enhance")
-PRIVATE_SETTINGS = ("switch", "stream", "gal_mode")
+PRIVATE_SETTINGS = ("switch", "stream", "gal_mode", "proactive")
 SETTING_OPTIONS: dict[str, tuple[str, ...]] = {
     "switch": ("on", "off"),
     "mode": ("passionate", "standard", "silent"),
     "enhance": ("on", "off"),
     "stream": ("on", "off"),
     "gal_mode": ("on", "off"),
+    "proactive": PROACTIVE_TIERS,
 }
 
 
@@ -36,6 +39,8 @@ def build_setting_option_command(key: str, option: str) -> str:
         return f"chat stream {option}"
     if key == "gal_mode":
         return f"gal-mode {option}"
+    if key == "proactive":
+        return f"chat proactive {option}"
     raise KeyError(key)
 
 
