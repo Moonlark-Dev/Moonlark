@@ -1,0 +1,8 @@
+description: |
+  在网络上搜索信息。
+  **只在看不懂某个概念，或者想要了解某个新闻的时候使用**。不要用它来检索 Moonlark 内部的记忆、note 或聊天记录，那些应使用记忆检索工具。
+parameters:
+  - name: keyword
+    description: "搜索关键词，使用简洁的关键词，可用空格分隔多个词。"
+    type: string
+    required: true

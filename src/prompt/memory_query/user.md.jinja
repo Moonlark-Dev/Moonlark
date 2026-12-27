@@ -1,0 +1,19 @@
+当前时间：{{ current_time }}
+
+查询：{{ query }}
+
+查询时间范围：{{ range_text }}
+
+## 一、按查询上下文召回的 Note
+{{ matched_notes }}
+
+## 二、按查询关键词命中索引的 Note
+{{ keyword_notes }}
+
+## 三、各会话最近的 Topic（含会话、context_id 与 block_id）
+{{ recent_topics }}
+
+## 四、{{ blog_range }}内的博客标题
+{{ blog_titles }}
+
+请根据以上资料和可用工具完成检索，并生成给 Moonlark 的回复。

@@ -259,6 +259,7 @@ class EventCollector:
                         date=today,
                         content=content,
                         block_id=block_id,
+                        context_index=getattr(context, "context_index", None),
                     )
                 )
                 await db_session.commit()

@@ -44,7 +44,6 @@ from .tools import (
     vm_send_input,
     vm_stop_task,
     is_vm_available,
-    fetch_history_messages,
     get_weather,
     download_image,
     ImageDownloadError,
@@ -389,11 +388,8 @@ class ToolManager:
             # change_sleep_status
             tools.append(self.change_sleep_status)
 
-            # query_history_message
-            tools.append(self.query_history_message)
-
-            # recall_global_events
-            tools.append(self.recall_global_events)
+            # query_memory
+            tools.append(self.query_memory)
 
             # Conditional tools
             if processor and processor.session.is_napcat_bot():
@@ -530,57 +526,16 @@ class ToolManager:
 
         return await self.text("pending_note.applied", note_id, content)
 
-    async def recall_global_events(self) -> str:
-        from ..core.session import groups
+    async def query_memory(self, query: str, range: Optional[int] = None) -> str:  # noqa: A002
+        """检索 Moonlark 的记忆（note、会话 topic/事件、博客、聊天记录等）
 
-        result_parts = []
+        Args:
+            query: 需要查询的内容
+            range: 查询的天数范围，可选；不传时不限制（博客默认回看 5 天）
 
-        current_session_id = self.processor.session.session_id
-
-        # 收集其他会话的最近消息作为上下文
-        other_sessions_text = []
-        for session_id, session in groups.items():
-            if session_id == current_session_id:
-                continue
-            session_name = await session.get_session_name()
-            recent = await session.get_cached_messages_string(length=20, include_self_message=True)
-            if recent:
-                other_sessions_text.append(f"会话 {session_name}:\n{recent}")
-
-        if other_sessions_text:
-            combined = "\n\n---\n\n".join(other_sessions_text)
-            try:
-                messages = await get_messages(
-                    "recall_global_events",
-                    chat_history=combined,
-                )
-                summary = await fetch_message(
-                    messages=messages,
-                    identify="Recall Global Events",
-                    reasoning_effort="low",
-                )
-                result_parts.append("其他会话的事件摘要:\n" + summary)
-            except Exception as e:
-                logger.warning(f"[ToolManager] 全局事件摘要失败: {e}")
-                result_parts.append("其他会话中暂时没有值得注意的事件。")
-        else:
-            result_parts.append("其他会话中暂无消息。")
-
-        return "\n\n".join(result_parts)
-
-    async def query_history_message(self, query: str) -> str:
+        Returns:
+            受理提示；检索结果会由后端的 MemoryQueryAgent 在完成后以事件推送回来
+        """
         if self.processor is None:
             raise RuntimeError("processor is None")
-
-        # 拉取历史消息作为上下文
-        context = await fetch_history_messages(group_id=self.processor.session.session_id)
-        if not context:
-            return "历史消息库为空，无法查询。"
-
-        # 使用 get_messages 一次性加载 system 和 user prompt
-        messages = await get_messages(
-            "query_history",
-            context=context,
-            query=query,
-        )
-        return await fetch_message(messages=messages, identify="Query History Message")
+        return await self.processor.memory_query_agent.query_memory(query, range)
