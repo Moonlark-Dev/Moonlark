@@ -72,7 +72,8 @@
   从新到旧遍历 block，用 Decisions API 判断某个 block 的事件是否仍出现在最新 block 的事件中，
   不再相关则删除该 block 及其之前的全部消息并更新 meta；最新 block 永不删除。
 - **归档**：每天 7:00 把最后一条消息超过三天的 context 从数据库搬到 LocalStore 的
-  json（`core/context_archive.py`）。
+  json（`core/context_archive.py`），并直接删除早于该截止时刻创建的 `SessionEvent`
+  会话事件摘要。
 
 ### Token Bucket 流控
 
