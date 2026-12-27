@@ -39,7 +39,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -50,13 +50,14 @@ from nonebot_plugin_openai.utils.functions import create_function_list
 from nonebot_plugin_openai.utils.message import get_messages
 from nonebot_plugin_orm import get_session
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import BlogPost, ChatContextMessage, Note, SessionEvent
 from .note_manager import get_context_notes, note_matches_chat, normalize_note_type, parse_keywords
 from .tools import web_search
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from .tool_manager import ToolManager
 
 # 未指定查询范围时，博客默认回看的天数
@@ -81,13 +82,27 @@ MAX_BLOCK_MESSAGE_CHARS = 2000
 MAX_BLOG_CONTENT_CHARS = 20000
 
 
+def _now() -> datetime:
+    """当前本地时间（与库中无时区 DateTime 口径一致）"""
+    return datetime.now()  # ruff: ignore[call-datetime-now-without-tzinfo]
+
+
+def _parse_date(value: str) -> date:
+    """解析 YYYY-MM-DD 日期（忽略后面的时间部分）"""
+    return datetime.strptime(value.strip()[:10], "%Y-%m-%d").date()  # ruff: ignore[call-datetime-strptime-without-zone]
+
+
 def _format_time(value: Optional[datetime]) -> str:
     return value.strftime("%Y-%m-%d %H:%M:%S") if value else "未知"
 
 
 def _format_note(note: Note, *, include_context: bool = True) -> str:
     """把一条 note 渲染成带来源信息的文本"""
-    created_time = datetime.fromtimestamp(note.created_time).strftime("%Y-%m-%d %H:%M") if note.created_time else "未知"
+    created_time = (
+        datetime.fromtimestamp(note.created_time, tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
+        if note.created_time
+        else "未知"
+    )
     parts = [f"[#{note.id}] 类型: {normalize_note_type(getattr(note, 'type', None))}"]
     subject = (getattr(note, "subject", "") or "").strip()
     if subject:
@@ -288,10 +303,14 @@ class MemoryQueryAgent:
                 self.get_block_messages,
                 self.search_web,
                 self.query_session_events,
-            ]
+            ],
         )
 
-    async def query_memory(self, query: str, range: Optional[int] = None) -> str:  # noqa: A002
+    async def query_memory(
+        self,
+        query: str,
+        range: Optional[int] = None,  # ruff: ignore[builtin-argument-shadowing]
+    ) -> str:
         """主模型调用的入口：受理请求并转到后台执行"""
         query = (query or "").strip()
         if not query:
@@ -314,7 +333,11 @@ class MemoryQueryAgent:
         if self.tasks.get(key) is finished:
             del self.tasks[key]
 
-    async def run_query(self, query: str, range: Optional[int]) -> None:  # noqa: A002
+    async def run_query(
+        self,
+        query: str,
+        range: Optional[int],  # ruff: ignore[builtin-argument-shadowing]
+    ) -> None:
         """后台执行查询，并把结果或失败信息作为事件汇报给会话"""
         start_time = time.monotonic()
         try:
@@ -360,14 +383,18 @@ class MemoryQueryAgent:
             except Exception:
                 logger.exception("Memory Query 直接发送结果也失败，结果已丢失。")
 
-    async def fetch_answer(self, query: str, range: Optional[int] = None) -> str:  # noqa: A002
+    async def fetch_answer(
+        self,
+        query: str,
+        range: Optional[int] = None,  # ruff: ignore[builtin-argument-shadowing]
+    ) -> str:
         if not self.functions:
             await self.setup()
         context = await self.build_initial_context(query, range)
         messages = await get_messages("memory_query", query=query, **context)
         fetcher = await MessageFetcher.create(
             messages,
-            False,
+            use_default_message=False,
             functions=self.functions,
             identify="Memory Query Agent",
             reasoning_effort="low",
@@ -401,7 +428,7 @@ class MemoryQueryAgent:
     async def _get_recent_topics(self) -> str:
         async with get_session() as db_session:
             session_ids = list(
-                (await db_session.scalars(select(SessionEvent.session_id).group_by(SessionEvent.session_id))).all()
+                (await db_session.scalars(select(SessionEvent.session_id).group_by(SessionEvent.session_id))).all(),
             )
             events: list[SessionEvent] = []
             for session_id in session_ids:
@@ -411,9 +438,9 @@ class MemoryQueryAgent:
                             select(SessionEvent)
                             .where(SessionEvent.session_id == session_id)
                             .order_by(SessionEvent.created_at.desc(), SessionEvent.id.desc())
-                            .limit(TOPIC_EVENTS_PER_SESSION)
+                            .limit(TOPIC_EVENTS_PER_SESSION),
                         )
-                    ).all()
+                    ).all(),
                 )
                 events.extend(rows)
             events.sort(key=lambda event: event.created_at, reverse=True)
@@ -432,7 +459,10 @@ class MemoryQueryAgent:
                 context_index = event.context_index
                 if context_index is None:
                     context_index = await resolve_context_index(
-                        db_session, event.session_id, event.block_id, event.created_at
+                        db_session,
+                        event.session_id,
+                        event.block_id,
+                        event.created_at,
                     )
                 for topic in normalized.get("topics", []):
                     if any(topics_are_similar(topic, seen) for seen in seen_topics):
@@ -441,7 +471,7 @@ class MemoryQueryAgent:
                     lines.append(
                         f"- [{_format_time(event.created_at)}] 会话: {event.session_id} | "
                         f"context_id={context_index if context_index is not None else '未知'} | "
-                        f"block_id={event.block_id} | 话题: {topic}"
+                        f"block_id={event.block_id} | 话题: {topic}",
                     )
                     if len(seen_topics) >= MAX_TOPICS:
                         break
@@ -451,21 +481,25 @@ class MemoryQueryAgent:
 
     async def _get_recent_blog_titles(self, range_days: Optional[int]) -> tuple[str, str]:
         days = range_days if range_days is not None and range_days > 0 else DEFAULT_BLOG_RANGE_DAYS
-        cutoff = datetime.now() - timedelta(days=days)
+        cutoff = _now() - timedelta(days=days)
         async with get_session() as db_session:
             posts = list(
                 (
                     await db_session.scalars(
-                        select(BlogPost).where(BlogPost.create_at >= cutoff).order_by(BlogPost.create_at.desc())
+                        select(BlogPost).where(BlogPost.create_at >= cutoff).order_by(BlogPost.create_at.desc()),
                     )
-                ).all()
+                ).all(),
             )
         if not posts:
             return "（无）", f"最近 {days} 天"
         lines = [f"- 博客 #{post.id} | {_format_time(post.create_at)} | {post.title}" for post in posts]
         return "\n".join(lines), f"最近 {days} 天"
 
-    async def build_initial_context(self, query: str, range: Optional[int]) -> dict[str, str]:
+    async def build_initial_context(
+        self,
+        query: str,
+        range: Optional[int],  # ruff: ignore[builtin-argument-shadowing]
+    ) -> dict[str, str]:
         """收集 Agent 初始化时的上下文"""
         matched, keyword_matched = await self._get_initial_notes(query)
         recent_topics = await self._get_recent_topics()
@@ -475,7 +509,7 @@ class MemoryQueryAgent:
         else:
             range_text = f"不限制（博客默认回看 {DEFAULT_BLOG_RANGE_DAYS} 天）"
         return {
-            "current_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "current_time": _now().strftime("%Y-%m-%d %H:%M:%S"),
             "range_text": range_text,
             "matched_notes": _format_note_list(matched),
             "keyword_notes": _format_note_list(keyword_matched),
@@ -531,9 +565,9 @@ class MemoryQueryAgent:
                             ChatContextMessage.context_index == context_id,
                             ChatContextMessage.block_id == block_id,
                         )
-                        .order_by(ChatContextMessage.index)
+                        .order_by(ChatContextMessage.index),
                     )
-                ).all()
+                ).all(),
             )
         if not rows:
             return (
@@ -547,17 +581,16 @@ class MemoryQueryAgent:
         return await web_search(keyword, self.tool_manager.text)
 
     async def query_session_events(
-        self, session_id: str, start_date: Optional[str] = None, end_date: Optional[str] = None
+        self,
+        session_id: str,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
     ) -> str:
         """查询某个会话在某个日期范围内的所有事件摘要"""
-        today = datetime.now().date()
+        today = _now().date()
         try:
-            start = (
-                datetime.strptime(start_date.strip()[:10], "%Y-%m-%d").date()
-                if start_date
-                else today - timedelta(days=DEFAULT_EVENT_QUERY_DAYS - 1)
-            )
-            end = datetime.strptime(end_date.strip()[:10], "%Y-%m-%d").date() if end_date else today
+            start = _parse_date(start_date) if start_date else today - timedelta(days=DEFAULT_EVENT_QUERY_DAYS - 1)
+            end = _parse_date(end_date) if end_date else today
         except ValueError:
             return "日期格式无效，请使用 YYYY-MM-DD 格式。"
         if start > end:
@@ -574,9 +607,9 @@ class MemoryQueryAgent:
                             SessionEvent.date >= start_str,
                             SessionEvent.date <= end_str,
                         )
-                        .order_by(SessionEvent.created_at, SessionEvent.id)
+                        .order_by(SessionEvent.created_at, SessionEvent.id),
                     )
-                ).all()
+                ).all(),
             )
             if not events:
                 return f"在 {start_str} 到 {end_str} 之间没有找到会话 {session_id} 的事件。"
@@ -588,11 +621,14 @@ class MemoryQueryAgent:
                 context_index = event.context_index
                 if context_index is None:
                     context_index = await resolve_context_index(
-                        db_session, event.session_id, event.block_id, event.created_at
+                        db_session,
+                        event.session_id,
+                        event.block_id,
+                        event.created_at,
                     )
                 lines.append(
                     f"- [{_format_time(event.created_at)}] context_id="
                     f"{context_index if context_index is not None else '未知'} block_id={event.block_id}\n"
-                    f"{format_event_content(event.content)}"
+                    f"{format_event_content(event.content)}",
                 )
         return "\n".join(lines)

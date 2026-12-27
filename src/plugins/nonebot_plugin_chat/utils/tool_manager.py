@@ -17,17 +17,14 @@
 
 from typing import TYPE_CHECKING, Literal, Optional
 
-from nonebot_plugin_openai.utils.message import generate_message, get_message, get_messages
 from nonebot_plugin_openai.utils.functions import create_function_list
 from nonebot_plugin_openai.utils.image_generation import generate_image
-from nonebot_plugin_openai.utils.chat import fetch_message
 from nonebot_plugin_alconna import UniMessage
 from nonebot.log import logger
 from ..config import config
 from ..enums import MoodEnum
 from ..lang import lang
-from nonebot_plugin_openai.types import AsyncFunction, FunctionParameter, FunctionParameterWithEnum
-from nonebot.adapters.onebot.v11 import Bot as OB11Bot
+from nonebot_plugin_openai.types import AsyncFunction
 from nonebot_plugin_larkutils.jrrp import get_luck_value
 from nonebot_plugin_bag.utils.item import get_bag_items
 from nonebot_plugin_items.base.gift import GiftItem
@@ -252,13 +249,18 @@ class ToolManager:
         return "\n".join(lines)
 
     async def change_sleep_status(
-        self, deal_type: Literal["ready", "delay"], delay_minutes: Optional[int] = None, reason: Optional[str] = None
+        self,
+        deal_type: Literal["ready", "delay"],
+        delay_minutes: Optional[int] = None,
+        reason: Optional[str] = None,
     ) -> str:
         """修改睡觉状态，委托给session处理"""
         if self.processor is None:
             raise RuntimeError("processor is None")
         return await self.processor.session.change_sleep_status(
-            deal_type=deal_type, delay_minutes=delay_minutes, reason=reason
+            deal_type=deal_type,
+            delay_minutes=delay_minutes,
+            reason=reason,
         )
 
     async def apply_unlimited_tokens(self, reason: str, message_count: int) -> str:
@@ -280,7 +282,7 @@ class ToolManager:
         # === 通用工具 ===
 
         # browse_webpage
-        tools.append(self.browse_webpage)
+        tools.append(self.browse_webpage)  # ruff: ignore[repeated-append]
 
         # web_search
         tools.append(self.web_search)
@@ -290,7 +292,7 @@ class ToolManager:
             tools.append(self.get_weather)
 
         # request_wolfram_alpha
-        tools.append(request_wolfram_alpha)
+        tools.append(request_wolfram_alpha)  # ruff: ignore[repeated-append]
 
         # search_abbreviation
         tools.append(self.search_abbreviation)
@@ -304,7 +306,7 @@ class ToolManager:
         # VM tools (如果可用)
         if mode == "agent" and is_vm_available():
             # vm_create_task
-            tools.append(self.vm_create_task)
+            tools.append(self.vm_create_task)  # ruff: ignore[repeated-append]
 
             # vm_get_task_state
             tools.append(self.vm_get_task_state)
@@ -328,7 +330,7 @@ class ToolManager:
                 tools.append(self.request_image)
             else:
                 tools.append(processor.query_image)
-            tools.append(processor.send_message)
+            tools.append(processor.send_message)  # ruff: ignore[repeated-append]
 
             # delete_message：说错话时撤回自己刚发的消息（并退还 Token）；
             # 群管理功能开启后也可撤回群成员的消息
@@ -337,15 +339,15 @@ class ToolManager:
             # 群管理工具：仅在群管理功能开启且 Moonlark 是管理员时可用
             admin_enabled = False
             try:
-                admin_enabled = await processor._is_admin_feature_enabled()
+                admin_enabled = await processor._is_admin_feature_enabled()  # ruff: ignore[private-member-access]
             except Exception as e:
                 logger.debug(f"[Chat] 检查群管理功能开关失败: {e}")
             if admin_enabled:
-                tools.append(self.mute_member)
+                tools.append(self.mute_member)  # ruff: ignore[repeated-append]
                 tools.append(self.unmute_member)
 
             # leave_for_a_while
-            tools.append(processor.leave_for_a_while)
+            tools.append(processor.leave_for_a_while)  # ruff: ignore[repeated-append]
 
             # get_note_poster
             tools.append(self.push_note)
@@ -432,6 +434,7 @@ class ToolManager:
         success = await note_manager.delete_note(note_id)
         if not success:
             return await self.text("note.remove_not_found", note_id)
+        return None
 
     async def _validate_note_subject(self, note_type: str, subject: str) -> Optional[str]:
         """校验中心词：必填；用户画像类笔记必须使用当前会话中的用户昵称"""
@@ -449,7 +452,10 @@ class ToolManager:
         return None
 
     async def push_note(
-        self, text: str, expire_hours: Optional[float] = None, keywords: Optional[str] = None
+        self,
+        text: str,
+        expire_hours: Optional[float] = None,
+        keywords: Optional[str] = None,
     ) -> Optional[str]:
         # Get the note manager for this context
         if self.processor is None:
@@ -476,6 +482,7 @@ class ToolManager:
         record = getattr(self.processor, "record_memory_round_note", None)
         if callable(record):
             record(note)
+        return None
 
     async def apply_pending_note(self, note_id: int) -> str:
         """应用一条待定笔记到永久存储
@@ -526,7 +533,11 @@ class ToolManager:
 
         return await self.text("pending_note.applied", note_id, content)
 
-    async def query_memory(self, query: str, range: Optional[int] = None) -> str:  # noqa: A002
+    async def query_memory(
+        self,
+        query: str,
+        range: Optional[int] = None,  # ruff: ignore[builtin-argument-shadowing]
+    ) -> str:
         """检索 Moonlark 的记忆（note、会话 topic/事件、博客、聊天记录等）
 
         Args:

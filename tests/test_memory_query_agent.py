@@ -18,6 +18,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
+def _now() -> datetime:
+    return datetime.now()  # ruff: ignore[call-datetime-now-without-tzinfo]
+
+
 def _module() -> Any:
     from nonebot_plugin_chat.utils import memory_query_agent
 
@@ -90,7 +94,7 @@ def _note(
         type=note_type,
         subject=subject,
         private=private,
-        created_time=created_time if created_time is not None else datetime.now().timestamp(),
+        created_time=created_time if created_time is not None else _now().timestamp(),
         expire_time=expire_time,
     )
 
@@ -205,11 +209,11 @@ async def test_query_memory_reuses_running_task_for_same_query_and_range() -> No
     agent.fetch_answer = _slow_fetch  # type: ignore[method-assign]
 
     await agent.query_memory("同一个问题", 3)
-    first_task = agent.tasks[("同一个问题", 3)]
+    first_task = agent.tasks["同一个问题", 3]
     await agent.query_memory("同一个问题", 3)
     await agent.query_memory("同一个问题", 7)
 
-    assert agent.tasks[("同一个问题", 3)] is first_task
+    assert agent.tasks["同一个问题", 3] is first_task
     assert ("同一个问题", 7) in agent.tasks
     tasks = list(agent.tasks.values())
 
@@ -252,14 +256,12 @@ async def test_get_accessible_notes_hides_other_private_notes(monkeypatch: pytes
     ]
     manager = SimpleNamespace(
         get_notes=AsyncMock(
-            side_effect=lambda include_expired=False, except_current_context=False: (
-                others if except_current_context else current
-            )
-        )
+            side_effect=lambda **kwargs: others if kwargs.get("except_current_context") else current,
+        ),
     )
     monkeypatch.setattr(_module(), "get_context_notes", AsyncMock(return_value=manager))
 
-    notes = await agent._get_accessible_notes()
+    notes = await agent._get_accessible_notes()  # ruff: ignore[private-member-access]
 
     assert [note.id for note in notes] == [1, 2]
 
@@ -269,7 +271,7 @@ async def test_build_initial_context_collects_notes_topics_and_blogs(
 ) -> None:
     from nonebot_plugin_chat.models import BlogPost, ChatContextMessage, SessionEvent
 
-    now = datetime.now()
+    now = _now()
     async with memory_db() as db_session:
         db_session.add_all(
             [
@@ -314,7 +316,7 @@ async def test_build_initial_context_collects_notes_topics_and_blogs(
                     content="[]",
                     data=json.dumps({"nickname": "小明", "content": "你好"}, ensure_ascii=False),
                 ),
-            ]
+            ],
         )
         await db_session.commit()
 
@@ -353,7 +355,7 @@ async def test_build_initial_context_collects_notes_topics_and_blogs(
 async def test_agent_database_tools(memory_db: async_sessionmaker[AsyncSession]) -> None:
     from nonebot_plugin_chat.models import BlogPost, ChatContextMessage, SessionEvent
 
-    now = datetime.now()
+    now = _now()
     async with memory_db() as db_session:
         db_session.add_all(
             [
@@ -409,7 +411,7 @@ async def test_agent_database_tools(memory_db: async_sessionmaker[AsyncSession])
                     block_id=1,
                     context_index=1,
                 ),
-            ]
+            ],
         )
         await db_session.commit()
 
@@ -479,7 +481,9 @@ async def test_event_collector_stores_context_index(monkeypatch: pytest.MonkeyPa
         context_index = 12
         pending_block_message_count = 50
         current_block_id = 3
-        unsummarized_blocks: list[int] = []
+
+        def __init__(self) -> None:
+            self.unsummarized_blocks: list[int] = []
 
         def freeze_block(self, block_id: int) -> bool:
             if block_id != self.current_block_id:
@@ -516,7 +520,8 @@ async def test_event_collector_stores_context_index(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(ec_module, "fetch_json", AsyncMock(return_value={"topics": ["话题"], "events": ["事件"]}))
     monkeypatch.setattr(ec_module, "get_session", lambda: db_cm)
 
-    await collector._collect(session, min_pending=collector.COLLECTION_INTERVAL - 1)
+    collect = collector._collect  # ruff: ignore[private-member-access]
+    await collect(session, min_pending=collector.COLLECTION_INTERVAL - 1)
 
     assert len(added) == 1
     assert added[0].block_id == 3
