@@ -73,9 +73,15 @@ async def record_command_usage(matcher: Matcher, state: T_State, event: Event) -
     if command_name in RANK_COMMAND_NAMES:
         return
 
-    # 获取用户和群信息
+    # 获取用户和群信息（优先归并到主账号 ID，保证多平台年度统计一致）
     try:
-        user_id = event.get_user_id()
+        raw_user_id = event.get_user_id()
+        try:
+            from nonebot_plugin_larkutils.subaccount import get_main_account
+
+            user_id = await get_main_account(raw_user_id)
+        except Exception:
+            user_id = raw_user_id
     except Exception:
         user_id = "unknown"
 

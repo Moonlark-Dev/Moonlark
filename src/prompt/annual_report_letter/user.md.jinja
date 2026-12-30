@@ -1,0 +1,12 @@
+请以 Moonlark 的身份，为以下伙伴写下 {{ year }} 年度的专属亲笔信、公开版一句话赠言和 {{ next_year }} 年小约定：
+
+- 对方昵称：{{ nickname }}
+- 是否为主人：{{ "是（XiaoDeng3386，直接称呼主人）" if is_master else "否（不可称呼主人）" }}
+- 当前好感度展示值：{{ fav_display }}（档位：{{ fav_level_name }}）
+- 本年度四字关键词：{{ keyword }}（{{ keyword_subtitle }}）
+- 系统称号：{{ persona_title }}
+
+你小本本里关于对方的真实记录（JSON，分为公开互动与仅私密可见记忆）：
+```json
+{{ facts_json }}
+```

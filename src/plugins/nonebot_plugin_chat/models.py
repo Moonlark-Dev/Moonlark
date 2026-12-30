@@ -1,10 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Optional, Union
 from typing_extensions import TypedDict
 
 from nonebot_plugin_orm import Model
 from pydantic import BaseModel, Field
-from sqlalchemy import Boolean, DateTime, Float, Integer, LargeBinary, String, Text, false, func
+from sqlalchemy import Boolean, Date, DateTime, Float, Integer, LargeBinary, String, Text, false, func
 from sqlalchemy.dialects.mysql import MEDIUMBLOB, MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column, synonym
 
@@ -378,3 +378,20 @@ class SessionEvent(Model):
     created_at: Mapped[datetime] = mapped_column(DateTime(), default=datetime.now)
     # 该事件总结对应的 ChatContextMessage.block_id，滑动窗口按 block 回溯删除历史消息
     block_id: Mapped[int] = mapped_column(Integer(), default=0, server_default="0", index=True)
+
+
+class ChatUserDailyStat(Model):
+    """用户每日 Chat 互动轻量聚合表（供年度报告等长期统计使用，不受滑动窗口与归档清理影响）"""
+
+    __tablename__ = "nonebot_plugin_chat_userdailystat"
+
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    stat_date: Mapped[date] = mapped_column(Date(), primary_key=True, index=True)
+    is_private: Mapped[bool] = mapped_column(Boolean(), primary_key=True, default=False, server_default=false())
+    user_msg_count: Mapped[int] = mapped_column(Integer(), default=0, server_default="0")
+    user_char_count: Mapped[int] = mapped_column(Integer(), default=0, server_default="0")
+    bot_reply_count: Mapped[int] = mapped_column(Integer(), default=0, server_default="0")
+    mention_count: Mapped[int] = mapped_column(Integer(), default=0, server_default="0")
+    rua_count: Mapped[int] = mapped_column(Integer(), default=0, server_default="0")
+    hour_counts: Mapped[str] = mapped_column(Text(), default="{}")
+    tool_counts: Mapped[str] = mapped_column(Text(), default="{}")

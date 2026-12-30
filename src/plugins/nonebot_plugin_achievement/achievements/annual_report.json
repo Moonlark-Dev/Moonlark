@@ -1,0 +1,28 @@
+{
+    "lang": {
+        "plugin": "annual_report",
+        "key": "achievements"
+    },
+    "achievements": {
+        "year_2026": {
+            "required_unlock_count": 1,
+            "awards": [
+                {
+                    "item_id": "special:vimcoin",
+                    "count": 26,
+                    "data": {}
+                }
+            ]
+        },
+        "witness": {
+            "required_unlock_count": 1,
+            "awards": [
+                {
+                    "item_id": "special:vimcoin",
+                    "count": 20,
+                    "data": {}
+                }
+            ]
+        }
+    }
+}

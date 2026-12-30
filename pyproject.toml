@@ -117,6 +117,7 @@ plugins = [
     "nonebot_plugin_sticker_dl",
     "nonebot_plugin_sweet_potato",
     "nonebot_plugin_turtle_soup",
+    "nonebot_plugin_annual_report",
 ]
 plugin_dirs = []
 builtin_plugins = []

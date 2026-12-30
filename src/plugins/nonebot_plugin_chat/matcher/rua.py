@@ -59,7 +59,9 @@ async def get_selected_action(user_id: str) -> RuaAction:
             return RUA_ACTIONS[1]
 
 
-async def increment_rua_count(user_id: str) -> None:
+async def increment_rua_count(user_id: str, *, is_private: bool = False) -> None:
+    from ..utils.daily_stats import record_chat_rua
+
     async with get_session() as session:
         if (rua_data := await session.get(RuaData, {"user_id": user_id})) is None:
             rua_data = RuaData(user_id=user_id, action_id=1, count=1)
@@ -67,6 +69,7 @@ async def increment_rua_count(user_id: str) -> None:
             rua_data.count += 1
         await session.merge(rua_data)
         await session.commit()
+    await record_chat_rua(user_id, is_private=is_private)
 
 
 async def _get_target(event: Event) -> Target:
@@ -93,7 +96,7 @@ async def execute_rua(
         if action["name"] != "poke":
             await lang.finish("rua.chat_disabled_only_poke", user_id)
         await lang.send("rua.chat_disabled_replies", user_id)
-        await increment_rua_count(user_id)
+        await increment_rua_count(user_id, is_private=is_private)
         return
     nickname = await get_nickname(user_id, bot, event)
     message_id = get_message_id(event)
@@ -113,7 +116,7 @@ async def execute_rua(
     else:
         await lang.send(f"rua.actions.{action['name']}.received", user_id)
 
-    await increment_rua_count(user_id)
+    await increment_rua_count(user_id, is_private=is_private)
     await session.handle_rua(nickname, user_id, action, message_id)
 
 

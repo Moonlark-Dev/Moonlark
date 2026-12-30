@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Moonlark · {{ year }} 月光备忘录 · 分享海报</title>
+{% set C_GOLD = theme.accent | default('#F0CF8E') %}
+{% set C_ICE = theme.secondary | default('#A9C8EC') %}
+{% set C_N0 = theme.bg_start | default('#0A0F24') %}
+{% set C_N1 = theme.bg_mid | default('#141B3C') %}
+{% set C_N2 = theme.bg_end | default('#0D1330') %}
+{% set C_DAWN = theme.dawn | default('#4B3F6E') %}
+{% set C_SEAL = theme.seal | default('#B8412F') %}
+<style>
+{% if font_uri %}
+@font-face { font-family: "Sarasa"; src: url("{{ font_uri }}"); }
+{% endif %}
+:root {
+  --gold: {{ C_GOLD }};
+  --ice: {{ C_ICE }};
+  --n0: {{ C_N0 }};
+  --n1: {{ C_N1 }};
+  --n2: {{ C_N2 }};
+  --dawn: {{ C_DAWN }};
+  --seal: {{ C_SEAL }};
+  --serif: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", serif;
+  --sans: "Sarasa", "Noto Sans CJK SC", "PingFang SC", sans-serif;
+  --latin: "Bitstream Charter", "Liberation Serif", Georgia, "Noto Serif CJK SC", serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--n0); }
+body { width: 720px; font-family: var(--sans); color: #EDEAF2; -webkit-font-smoothing: antialiased; }
+.num { font-family: var(--latin); font-style: italic; font-weight: 700; letter-spacing: -0.01em; }
+.poster {
+  position: relative; width: 720px; height: 1280px; overflow: hidden;
+  background:
+    radial-gradient(ellipse 80% 30% at 90% 74%, color-mix(in srgb, var(--dawn) 55%, transparent), transparent 70%),
+    radial-gradient(ellipse 60% 24% at 0% 92%, color-mix(in srgb, var(--ice) 12%, transparent), transparent 70%),
+    linear-gradient(180deg, var(--n0) 0%, var(--n1) 55%, var(--n2) 100%);
+}
+.layer { position: absolute; left: 0; top: 0; width: 720px; height: 1280px; pointer-events: none; }
+.hero {
+  position: absolute; left: 0; top: 0; width: 720px; height: 930px;
+  object-fit: cover; object-position: 66% 28%;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 56%, rgba(0,0,0,0.5) 76%, transparent 97%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 56%, rgba(0,0,0,0.5) 76%, transparent 97%);
+}
+.veil {
+  position: absolute; left: 0; top: 0; width: 720px; height: 930px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--n0) 60%, transparent) 0%, transparent 15%),
+    radial-gradient(ellipse 36% 50% at 100% 24%, color-mix(in srgb, var(--n0) 55%, transparent), transparent 72%);
+}
+.mast { position: absolute; left: 34px; top: 34px; }
+.mast .m1 { font-family: var(--latin); font-size: 12px; letter-spacing: 0.5em; color: rgba(255, 250, 238, 0.85); }
+.mast .m2 { margin-top: 6px; font-family: var(--serif); font-size: 12px; letter-spacing: 0.4em; color: var(--gold); }
+.kw-block { position: absolute; right: 24px; top: 46px; display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 10px; }
+.kw-halo {
+  position: absolute; right: -40px; top: -30px; width: 250px; height: 600px;
+  background: radial-gradient(ellipse 50% 50% at 60% 50%, color-mix(in srgb, var(--n0) 72%, transparent), transparent 72%);
+  filter: blur(6px);
+}
+.kw-main {
+  position: relative; writing-mode: vertical-rl;
+  font-family: var(--serif); font-weight: 700; font-size: 112px; line-height: 1; letter-spacing: 0.08em;
+  color: #FFF7E6;
+  text-shadow: 0 0 2px rgba(0,0,0,0.25), 0 0 30px color-mix(in srgb, var(--n0) 88%, transparent), 0 0 80px color-mix(in srgb, var(--gold) 32%, transparent);
+}
+.kw-aside { position: relative; display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 12px; }
+.kw-kicker { writing-mode: vertical-rl; font-family: var(--serif); font-size: 13px; letter-spacing: 0.5em; color: var(--gold); text-shadow: 0 0 10px var(--n0); }
+.hanko {
+  width: 36px; height: 36px; border-radius: 5px; background: var(--seal); color: #FBEFE2;
+  font-family: var(--serif); font-weight: 700; font-size: 12.5px; line-height: 1.05;
+  display: flex; align-items: center; justify-content: center; writing-mode: vertical-rl;
+  box-shadow: inset 0 0 0 2px rgba(255,240,225,0.25), 0 4px 14px rgba(0,0,0,0.35); transform: rotate(-5deg);
+}
+.ghost-year {
+  position: absolute; right: -30px; top: 500px;
+  font-family: var(--latin); font-style: italic; font-weight: 700; font-size: 236px; line-height: 1; letter-spacing: -0.03em;
+  color: transparent; -webkit-text-stroke: 1.1px color-mix(in srgb, var(--gold) 40%, transparent);
+}
+.body { position: absolute; left: 0; right: 0; top: 694px; padding: 0 44px; }
+.who { display: flex; align-items: center; gap: 16px; }
+.avatar { position: relative; width: 52px; height: 52px; flex: 0 0 auto; }
+.avatar img, .avatar .fb { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; display: block; box-shadow: 0 0 0 1px color-mix(in srgb, var(--gold) 80%, transparent), 0 6px 20px rgba(0,0,0,0.45); }
+.avatar .fb { background: radial-gradient(circle at 35% 30%, #2A3360, var(--n0)); color: var(--gold); font-family: var(--serif); font-weight: 700; font-size: 22px; display: flex; align-items: center; justify-content: center; }
+.avatar::after { content: ""; position: absolute; left: -6px; top: -3px; width: 62px; height: 62px; border-radius: 50%; border: 0.8px solid color-mix(in srgb, var(--gold) 45%, transparent); transform: rotate(-18deg) scaleY(0.9); }
+.who .k { font-family: var(--latin); font-style: italic; font-size: 13px; letter-spacing: 0.12em; color: var(--gold); }
+.who .n { margin-top: 2px; font-family: var(--serif); font-weight: 700; font-size: 44px; line-height: 1.15; letter-spacing: 0.04em; color: #FFF8EA; text-shadow: 0 6px 26px rgba(0,0,0,0.45); max-width: 560px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.persona { margin-top: 12px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.persona .t { font-family: var(--serif); font-weight: 700; font-size: 17px; color: var(--gold); letter-spacing: 0.16em; }
+.persona .g { font-family: var(--latin); font-style: italic; font-size: 13px; color: rgba(220, 226, 242, 0.62); letter-spacing: 0.05em; }
+.hero-kpi { margin-top: 26px; display: flex; align-items: flex-end; gap: 18px; }
+.hero-kpi .big {
+  font-size: 128px; line-height: 0.78; letter-spacing: -0.04em;
+  background: linear-gradient(172deg, #FFF8E8 8%, var(--gold) 55%, color-mix(in srgb, var(--gold) 55%, #6B4A1E) 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 30px color-mix(in srgb, var(--gold) 28%, transparent));
+  padding-right: 10px;
+}
+.hero-kpi .side { padding-bottom: 6px; }
+.hero-kpi .side .u { font-family: var(--serif); font-size: 22px; color: #FFF4E0; letter-spacing: 0.1em; }
+.hero-kpi .side .s { margin-top: 4px; font-family: var(--serif); font-size: 13.5px; color: rgba(214, 220, 238, 0.66); letter-spacing: 0.05em; }
+.minor { margin-top: 30px; display: flex; align-items: flex-start; }
+.minor .mi { flex: 1; }
+.minor .mi + .mi { padding-left: 22px; }
+.minor .mi:nth-child(2) { margin-top: 22px; }
+.minor .mi:nth-child(3) { margin-top: 8px; }
+.minor .mv { display: flex; align-items: baseline; gap: 5px; color: #FFF6E6; }
+.minor .mv .num { font-size: 40px; line-height: 1; }
+.minor .mv .u { font-family: var(--serif); font-size: 14px; color: rgba(236, 234, 246, 0.75); }
+.minor .ml { margin-top: 6px; font-size: 11.5px; letter-spacing: 0.22em; color: color-mix(in srgb, var(--gold) 80%, transparent); }
+.minor .ms { margin-top: 4px; font-family: var(--serif); font-size: 12px; line-height: 1.6; color: rgba(214, 220, 238, 0.6); }
+.note { position: relative; margin: 34px 0 0 auto; width: 540px; padding-left: 44px; }
+.note .g { position: absolute; left: 0; top: -16px; font-family: var(--latin); font-weight: 700; font-size: 78px; line-height: 1; color: color-mix(in srgb, var(--gold) 55%, transparent); }
+.note .q { font-family: var(--serif); font-size: 16.5px; line-height: 1.85; color: rgba(246, 241, 230, 0.92); letter-spacing: 0.03em; }
+.note .f { margin-top: 6px; text-align: right; font-family: var(--latin); font-style: italic; font-size: 14px; color: var(--gold); }
+.foot { position: absolute; left: 44px; right: 44px; bottom: 34px; display: flex; justify-content: space-between; align-items: flex-end; }
+.foot .f1 { font-family: var(--latin); font-size: 10.5px; letter-spacing: 0.42em; color: rgba(214, 220, 238, 0.5); }
+.foot .f1 b { display: block; margin-top: 6px; font-family: var(--serif); font-weight: 400; font-size: 12px; letter-spacing: 0.3em; color: rgba(236, 234, 246, 0.75); }
+.foot .f2 { font-size: 13px; letter-spacing: 0.08em; color: rgba(236, 234, 246, 0.78); text-align: right; }
+.foot .f2 b { color: var(--gold); font-family: var(--latin); font-size: 15px; }
+</style>
+</head>
+<body>
+{% macro star4(x, y, s, fill, op=1) -%}
+<path d="M {{ x }},{{ (y - s) | round(1) }} L {{ (x + s * 0.22) | round(1) }},{{ (y - s * 0.22) | round(1) }} L {{ (x + s) | round(1) }},{{ y }} L {{ (x + s * 0.22) | round(1) }},{{ (y + s * 0.22) | round(1) }} L {{ x }},{{ (y + s) | round(1) }} L {{ (x - s * 0.22) | round(1) }},{{ (y + s * 0.22) | round(1) }} L {{ (x - s) | round(1) }},{{ y }} L {{ (x - s * 0.22) | round(1) }},{{ (y - s * 0.22) | round(1) }} Z" fill="{{ fill }}" opacity="{{ op }}" />
+{%- endmacro %}
+<div class="poster">
+  <svg class="layer" viewBox="0 0 720 1280" width="720" height="1280" xmlns="http://www.w3.org/2000/svg">
+    {% for s in stars_card %}
+      {% if s.y > 520 %}{% if s.sparkle %}{{ star4(s.x, s.y, s.r * 4, '#FFF6E0', s.o) }}{% else %}<circle cx="{{ s.x }}" cy="{{ s.y }}" r="{{ s.r }}" fill="#F4F1FF" opacity="{{ s.o }}" />{% endif %}{% endif %}
+    {% endfor %}
+  </svg>
+  {% if hero_art %}<img class="hero" src="{{ hero_art }}" alt="Moonlark" />{% endif %}
+  <div class="veil"></div>
+  <div class="ghost-year">{{ year }}</div>
+  <svg class="layer" viewBox="0 0 720 1280" width="720" height="1280" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <radialGradient id="bokehG" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="{{ C_GOLD }}" stop-opacity="0.9" />
+        <stop offset="100%" stop-color="{{ C_GOLD }}" stop-opacity="0" />
+      </radialGradient>
+    </defs>
+    <ellipse cx="380" cy="770" rx="500" ry="104" transform="rotate(-9 380 770)" fill="none" stroke="{{ C_GOLD }}" stroke-opacity="0.34" stroke-width="0.9" />
+    <ellipse cx="396" cy="786" rx="540" ry="132" transform="rotate(-11 396 786)" fill="none" stroke="{{ C_ICE }}" stroke-opacity="0.16" stroke-width="0.7" stroke-dasharray="2 6" />
+    {{ star4(600, 668, 6, '#FFF6E0', 0.9) }}
+    {{ star4(34, 930, 5, C_GOLD, 0.7) }}
+    {% for b in bokeh_card %}
+      {% if b.x < 130 or b.x > 600 %}<circle cx="{{ b.x }}" cy="{{ b.y }}" r="{{ b.r }}" fill="url(#bokehG)" opacity="{{ (b.o * 2.2) | round(3) }}" />{% endif %}
+    {% endfor %}
+  </svg>
+
+  <div class="mast">
+    <div class="m1">MOONLARK</div>
+    <div class="m2">月光备忘录 · {{ year_roman }}</div>
+  </div>
+
+  <div class="kw-block">
+    <div class="kw-halo"></div>
+    <div class="kw-main">{{ keyword.keyword }}</div>
+    <div class="kw-aside">
+      <div class="kw-kicker">{{ year }} · 年度关键词</div>
+      <div class="hanko">{{ year_seal }}</div>
+    </div>
+  </div>
+
+  <div class="body">
+    <div class="who">
+      <div class="avatar">{% if avatar_uri %}<img src="{{ avatar_uri }}" alt="avatar" />{% else %}<div class="fb">{{ bond.nickname[:1] }}</div>{% endif %}</div>
+      <div>
+        <div class="k">A Year Under the Moon — for</div>
+        <div class="n">{{ bond.nickname }}</div>
+      </div>
+    </div>
+    <div class="persona">
+      <span class="t">✦ {{ persona.title }}</span>
+      <span class="g">{{ persona.sub_tags[:3] | join(' / ') }}</span>
+    </div>
+
+    {% set k0 = card_kpis[0] %}
+    <div class="hero-kpi">
+      <div class="num big">{{ k0.num | default(k0.value) }}</div>
+      <div class="side">
+        <div class="u">{{ k0.unit | default('') }} · {{ k0.label }}</div>
+        <div class="s">{{ k0.sub }}</div>
+      </div>
+    </div>
+
+    {% if card_kpis | length > 1 %}
+    <div class="minor">
+      {% for item in card_kpis[1:4] %}
+      <div class="mi">
+        <div class="mv"><span class="num">{{ item.num | default(item.value) }}</span><span class="u">{{ item.unit | default('') }}</span></div>
+        <div class="ml">{{ item.label }}</div>
+        <div class="ms">{{ item.sub }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="note">
+      <div class="g">“</div>
+      <div class="q">{% if letter and letter.text %}{{ letter.text }}{% else %}{{ persona.summary_line }}{% endif %}</div>
+      <div class="f">— Moonlark</div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <div class="f1">MOONLARK OBSERVATORY<b>《{{ year }} 月光备忘录》</b></div>
+    <div class="f2">发送 <b>/annual</b> 拆封你的年度报告</div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,42 @@
+help:
+  description: 年度报告
+  details: 生成专属的 Moonlark 年度报告《月光备忘录》，回顾这一年与 Moonlark 的聊天羁绊、记忆碎片、群聊互动、运势与游乐场战绩。群聊默认发送脱敏分享版，私聊发送可解锁完整脑内记忆板与 Moonlark 亲笔信（需已注册，亲笔信需好感度达到「点头之交」及以上）。指令别名：年度报告、年报。
+  usage1: "annual [年份] (查看我的年度报告，群聊为脱敏分享版，私聊为完整私密版)"
+  usage2: "annual card [年份] (生成 9:16 精简年度荣誉分享名片)"
+  usage3: "annual private [年份] (在私聊中查看完整私密版年度报告)"
+  usage4: "annual refresh [年份] [用户ID] (重新生成指定用户的年度报告缓存[SU])"
+  usage5: "annual precompute [年份] [-f|--force] (批量预计算所有已注册用户的年度报告[SU])"
+  usage6: "annual snapshot [年份] (手动冻结指定年份的全服累计基线快照[SU])"
+
+report:
+  not_registered: "你还没有在 Moonlark 注册账号喵～请先完成注册（例如发送 /sign 签到）后再来开启专属年度报告吧！"
+  invalid_year: "年份不太对劲喵～请输入 {min_year} 到 {max_year} 之间的年份。"
+  generating: "月月正在台灯下翻阅 {year} 年的小本本，为你整理专属《月光备忘录》喵～稍等几秒哦！"
+  generate_failed: "翻小本本的时候纸页打结啦喵……稍后再试一次吧！"
+  render_failed: "绘制年度报告海报时画笔卡住了喵……稍后再试一次吧！"
+  private_only_in_dm: "私密完整版里藏着咱和你的悄悄话和脑内记忆板，不能在群里直接公开喵～请私聊 Moonlark 发送 {prefix}annual 查看吧！"
+  private_dm_hint: "💡 私聊 Moonlark 发送 {prefix}annual {year} 可解锁完整脑内记忆板与私密亲笔信喵～"
+  reward_claimed: "🎁 已解锁 {year} 年度限定成就，跨年纪念奖励已投递至你的 Moonlark 邮箱（/email）！"
+  web_hint: "🌐 网页完整版：{url}"
+  caption:
+    public: "☾ 你的 {year}《月光备忘录》已送达！年度关键词：【{keyword}】"
+    private: "☾ 偷偷把 {year} 完整版《月光备忘录》递给你啦喵～年度关键词：【{keyword}】"
+    card: "★ 你的 {year} Moonlark 年度荣誉名片 · 【{keyword}】"
+
+buttons:
+  card: "生成分享名片"
+  private_full: "查看私密完整版"
+  public_full: "查看完整分享长图"
+
+admin:
+  no_permission: "这个管理命令只有 Moonlark 超级用户才能使用喵～"
+  refresh_done: "已重新生成用户 {target_user_id} 的 {year} 年度报告（关键词：{keyword}，含亲笔信：{has_letter}）。"
+  precompute_started: "开始在后台为所有已注册用户预计算 {year} 年度报告，完成后会汇报统计结果……"
+  precompute_done: "{year} 年度报告预计算完成：共 {total} 人，新生成 {generated} 份，命中缓存 {cached} 份，失败 {failed} 份。"
+  snapshot_done: "已成功冻结 {year} 年度全服累计基线，共记录 {count} 名已注册用户。"
+
+achievements:
+  year_2026: "2026 月光见证者"
+  year_2026_description: "在岁末翻开了属于自己的 2026 Moonlark《月光备忘录》。"
+  witness: "月光备忘录收藏家"
+  witness_description: "开启了一份专属的 Moonlark 年度报告。"

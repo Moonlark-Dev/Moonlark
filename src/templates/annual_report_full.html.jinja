@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Moonlark · {{ year }} 月光备忘录</title>
+{% set C_GOLD = theme.accent | default('#F0CF8E') %}
+{% set C_ICE = theme.secondary | default('#A9C8EC') %}
+{% set C_N0 = theme.bg_start | default('#0A0F24') %}
+{% set C_N1 = theme.bg_mid | default('#141B3C') %}
+{% set C_N2 = theme.bg_end | default('#0D1330') %}
+{% set C_DAWN = theme.dawn | default('#4B3F6E') %}
+{% set C_BLUSH = theme.blush | default('#E9BCA2') %}
+{% set C_PAPER = theme.paper | default('#F5EEE2') %}
+{% set C_INK = theme.ink | default('#232637') %}
+{% set C_PA = theme.paper_accent | default('#A0702C') %}
+{% set C_SEAL = theme.seal | default('#B8412F') %}
+{% set C_BLUE = '#3C5A80' %}
+<style>
+{% if font_uri %}
+@font-face { font-family: "Sarasa"; src: url("{{ font_uri }}"); }
+{% endif %}
+:root {
+  --gold: {{ C_GOLD }};
+  --ice: {{ C_ICE }};
+  --n0: {{ C_N0 }};
+  --n1: {{ C_N1 }};
+  --n2: {{ C_N2 }};
+  --dawn: {{ C_DAWN }};
+  --blush: {{ C_BLUSH }};
+  --paper: {{ C_PAPER }};
+  --ink: {{ C_INK }};
+  --pa: {{ C_PA }};
+  --seal: {{ C_SEAL }};
+  --blue: {{ C_BLUE }};
+  --serif: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", serif;
+  --sans: "Sarasa", "Noto Sans CJK SC", "PingFang SC", sans-serif;
+  --latin: "Bitstream Charter", "Liberation Serif", Georgia, "Noto Serif CJK SC", serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--n0); }
+body {
+  width: 840px;
+  font-family: var(--sans);
+  color: #EDEAF2;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+.page { position: relative; width: 840px; overflow: hidden; }
+.num { font-family: var(--latin); font-style: italic; font-weight: 700; letter-spacing: -0.01em; }
+.serif { font-family: var(--serif); }
+
+/* ================= 长夜 ================= */
+.night {
+  position: relative;
+  background:
+    radial-gradient(ellipse 70% 30% at 88% 38%, color-mix(in srgb, var(--dawn) 38%, transparent), transparent 70%),
+    radial-gradient(ellipse 60% 26% at 6% 58%, color-mix(in srgb, var(--ice) 10%, transparent), transparent 70%),
+    radial-gradient(ellipse 80% 22% at 70% 86%, color-mix(in srgb, var(--dawn) 30%, transparent), transparent 70%),
+    linear-gradient(180deg, var(--n0) 0%, var(--n1) 34%, var(--n2) 70%, var(--n1) 100%);
+}
+.starfield { position: absolute; left: 0; top: 0; width: 840px; pointer-events: none; }
+
+/* —— 封面 —— */
+.cover { position: relative; padding: 700px 0 40px; }
+.cover-art {
+  position: absolute; left: 0; top: 0; width: 840px; height: 900px;
+  object-fit: cover; object-position: 74% 26%;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 54%, rgba(0,0,0,0.55) 74%, transparent 97%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 54%, rgba(0,0,0,0.55) 74%, transparent 97%);
+}
+.cover-veil {
+  position: absolute; left: 0; top: 0; width: 840px; height: 900px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--n0) 62%, transparent) 0%, transparent 16%),
+    radial-gradient(ellipse 40% 55% at 100% 22%, color-mix(in srgb, var(--n0) 58%, transparent), transparent 72%);
+}
+.cover-fx { position: absolute; left: 0; top: 0; width: 840px; height: 1100px; pointer-events: none; }
+.spine {
+  position: absolute; left: 24px; top: 40px;
+  writing-mode: vertical-rl;
+  font-family: var(--latin); font-size: 10.5px; letter-spacing: 0.46em;
+  color: rgba(255, 250, 238, 0.7);
+}
+.spine b { color: var(--gold); font-weight: 400; }
+.edition {
+  position: absolute; left: 58px; top: 38px;
+  font-family: var(--latin); font-style: italic; font-size: 13px; letter-spacing: 0.08em;
+  color: rgba(255, 250, 238, 0.78);
+}
+.edition em { display: block; font-style: normal; font-family: var(--sans); font-size: 10px; letter-spacing: 0.4em; color: rgba(255,250,238,0.55); margin-top: 6px; }
+.kw-block { position: absolute; right: 30px; top: 52px; display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 10px; }
+.kw-halo {
+  position: absolute; right: -40px; top: -30px; width: 260px; height: 560px;
+  background: radial-gradient(ellipse 50% 50% at 60% 50%, color-mix(in srgb, var(--n0) 70%, transparent), transparent 72%);
+  filter: blur(6px);
+}
+.kw-main {
+  position: relative;
+  writing-mode: vertical-rl;
+  font-family: var(--serif); font-weight: 700; font-size: 100px; line-height: 1; letter-spacing: 0.08em;
+  color: #FFF7E6;
+  text-shadow: 0 0 2px rgba(0,0,0,0.25), 0 0 28px color-mix(in srgb, var(--n0) 85%, transparent), 0 0 70px color-mix(in srgb, var(--gold) 30%, transparent);
+}
+.kw-aside { position: relative; display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 10px; }
+.kw-kicker {
+  writing-mode: vertical-rl;
+  font-family: var(--serif); font-size: 12.5px; letter-spacing: 0.5em; color: var(--gold);
+  text-shadow: 0 0 10px var(--n0);
+}
+.hanko {
+  width: 34px; height: 34px; border-radius: 5px;
+  background: var(--seal); color: #FBEFE2;
+  font-family: var(--serif); font-weight: 700; font-size: 12px; line-height: 1.05;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  writing-mode: vertical-rl; letter-spacing: 0.02em;
+  box-shadow: inset 0 0 0 2px rgba(255,240,225,0.25), 0 4px 14px rgba(0,0,0,0.35);
+  transform: rotate(-5deg);
+}
+.ghost-year {
+  position: absolute; right: -34px; top: 586px;
+  font-family: var(--latin); font-style: italic; font-weight: 700; font-size: 262px; line-height: 1; letter-spacing: -0.03em;
+  color: transparent; -webkit-text-stroke: 1.1px color-mix(in srgb, var(--gold) 38%, transparent);
+}
+.cover-name { position: relative; padding: 0 60px; }
+.who { display: flex; align-items: center; gap: 16px; }
+.avatar {
+  position: relative; width: 46px; height: 46px; flex: 0 0 auto;
+}
+.avatar img, .avatar .avatar-fb {
+  width: 46px; height: 46px; border-radius: 50%; object-fit: cover; display: block;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--gold) 80%, transparent), 0 8px 26px rgba(0,0,0,0.45);
+}
+.avatar .avatar-fb {
+  background: radial-gradient(circle at 35% 30%, #2A3360, var(--n0));
+  color: var(--gold); font-family: var(--serif); font-size: 20px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+}
+.avatar::after {
+  content: ""; position: absolute; left: -6px; top: -3px; width: 58px; height: 56px; border-radius: 50%;
+  border: 0.8px solid color-mix(in srgb, var(--gold) 45%, transparent); transform: rotate(-18deg) scaleY(0.9);
+}
+.to-kicker { font-family: var(--latin); font-style: italic; font-size: 14px; letter-spacing: 0.14em; color: var(--gold); }
+.nickname {
+  margin-top: 6px;
+  font-family: var(--serif); font-weight: 700; font-size: 60px; line-height: 1.12; letter-spacing: 0.04em;
+  color: #FFF8EA; text-shadow: 0 6px 30px rgba(0,0,0,0.45);
+  max-width: 640px; word-break: break-all;
+}
+.since { margin-top: 14px; font-size: 14.5px; color: rgba(232, 234, 246, 0.74); letter-spacing: 0.06em; }
+.since .num { font-size: 22px; color: var(--gold); margin: 0 3px; }
+.cover-poem { position: relative; margin: 40px 60px 0 auto; width: 400px; }
+.cover-poem svg { display: block; margin-bottom: 12px; }
+.cover-poem p { font-family: var(--serif); font-size: 17px; line-height: 1.95; color: rgba(246, 241, 230, 0.9); letter-spacing: 0.04em; }
+.persona-line { margin-top: 18px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.persona-line .p-title { font-family: var(--serif); font-weight: 700; font-size: 18px; color: var(--gold); letter-spacing: 0.16em; }
+.persona-line .p-tags { font-family: var(--latin); font-style: italic; font-size: 13px; color: rgba(220, 226, 242, 0.6); letter-spacing: 0.06em; }
+
+/* —— 通用场景记号（每章不同摆位，不再是同一条标题栏） —— */
+.mark { font-family: var(--serif); font-size: 12.5px; letter-spacing: 0.42em; color: color-mix(in srgb, var(--gold) 85%, transparent); }
+.mark .cn { font-size: 15px; font-weight: 700; margin-right: 6px; letter-spacing: 0.1em; }
+.mark-v { writing-mode: vertical-rl; position: absolute; }
+.mark-v::after { content: ""; display: block; width: 1px; height: 64px; margin: 14px auto 0; background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 60%, transparent), transparent); }
+
+/* —— 壹 十二轮月亮 —— */
+.scene-moons { position: relative; padding: 40px 0 10px; }
+.scene-moons .mark-v { left: 26px; top: 46px; }
+.moons-head { padding: 0 60px 0 92px; display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+.moons-head .lead { font-family: var(--serif); font-size: 20px; color: rgba(236, 234, 246, 0.85); padding-bottom: 22px; letter-spacing: 0.06em; }
+.moons-head .big { font-size: 150px; line-height: 0.82; color: var(--gold); text-shadow: 0 0 50px color-mix(in srgb, var(--gold) 35%, transparent); }
+.moons-head .tail { font-family: var(--serif); font-size: 26px; color: #FFF6E4; padding-bottom: 20px; letter-spacing: 0.08em; }
+.moons-sub { padding: 14px 60px 0 92px; font-size: 14.5px; color: rgba(214, 220, 238, 0.66); letter-spacing: 0.08em; }
+.moons-sub b { color: var(--gold); font-weight: 400; font-family: var(--serif); }
+.moons-sky { display: block; margin-top: -6px; }
+
+/* —— 贰 羁绊 —— */
+.scene-bond { position: relative; padding: 24px 0 30px; }
+.scene-bond .ghost-cn {
+  position: absolute; right: -24px; top: 30px; writing-mode: vertical-rl;
+  font-family: var(--serif); font-weight: 700; font-size: 250px; line-height: 1; color: rgba(255,255,255,0.024);
+}
+.scene-bond .mark { padding: 0 60px; }
+.affinity { position: relative; display: flex; align-items: flex-end; padding: 18px 0 0 46px; }
+.aff-num {
+  font-family: var(--latin); font-style: italic; font-weight: 700; font-size: 236px; line-height: 0.8; letter-spacing: -0.045em;
+  background: linear-gradient(172deg, #FFF8E8 8%, var(--gold) 52%, color-mix(in srgb, var(--gold) 55%, #6B4A1E) 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 36px color-mix(in srgb, var(--gold) 26%, transparent));
+  padding-right: 18px;
+}
+.aff-side { padding: 0 0 14px 22px; }
+.aff-side .k { font-family: var(--latin); font-style: italic; font-size: 13px; letter-spacing: 0.2em; color: rgba(220, 226, 242, 0.6); }
+.aff-side .lv { margin-top: 6px; font-family: var(--serif); font-weight: 700; font-size: 42px; color: #FFF6E4; letter-spacing: 0.12em; line-height: 1.15; }
+.aff-side .yoy { margin-top: 8px; font-family: var(--latin); font-style: italic; font-size: 15px; color: var(--gold); }
+.rank-note { position: relative; margin: 26px 60px 0 auto; width: 380px; padding-left: 64px; }
+.rank-note svg { position: absolute; left: 0; top: -26px; }
+.rank-note .r1 { font-family: var(--serif); font-size: 19px; color: #F4EFE4; letter-spacing: 0.06em; }
+.rank-note .r1 .num { font-size: 34px; color: var(--gold); margin: 0 4px; }
+.rank-note .r2 { margin-top: 4px; font-family: var(--serif); font-size: 14px; color: rgba(214, 220, 238, 0.66); letter-spacing: 0.05em; }
+.constellation { display: block; margin: 18px 0 0 40px; }
+
+.frags { position: relative; padding: 30px 56px 0; }
+.frag-row { display: flex; align-items: flex-start; }
+.frag .fk { font-size: 12px; letter-spacing: 0.34em; color: rgba(214, 220, 238, 0.58); }
+.frag .fv { margin-top: 8px; display: flex; align-items: baseline; gap: 8px; color: #FFF7EA; }
+.frag .fv .num { line-height: 0.95; }
+.frag .fv .u { font-family: var(--serif); font-size: 18px; color: rgba(236, 234, 246, 0.8); }
+.frag .fv.poetic { font-family: var(--serif); font-weight: 700; font-size: 36px; letter-spacing: 0.14em; color: var(--gold); }
+.frag .fd { margin-top: 10px; font-family: var(--serif); font-size: 14.5px; line-height: 1.75; color: rgba(222, 226, 240, 0.72); letter-spacing: 0.03em; }
+.frag-rua { width: 52%; }
+.frag-rua .fv .num { font-size: 108px; color: var(--gold); }
+.frag-pro { width: 44%; margin: 84px 0 0 auto; padding-left: 24px; border-left: 1px solid color-mix(in srgb, var(--ice) 35%, transparent); }
+.frag-pro .fv .num { font-size: 76px; color: var(--ice); }
+.frag-judge { width: 40%; margin: 40px 0 0 7%; }
+.frag-judge .fv .num { font-size: 50px; }
+.frag-msg { width: 42%; margin: 44px 0 0 auto; text-align: right; }
+.frag-msg .fv { justify-content: flex-end; }
+.frag-msg .fv .num { font-size: 84px; }
+.words { position: relative; margin: 54px 0 0; height: 210px; }
+.words .ghost {
+  position: absolute; left: 22px; top: 0;
+  font-family: var(--latin); font-style: italic; font-weight: 700; font-size: 196px; line-height: 1; letter-spacing: -0.03em;
+  color: transparent; -webkit-text-stroke: 1px color-mix(in srgb, var(--gold) 30%, transparent);
+}
+.words .say { position: absolute; right: 60px; top: 66px; width: 470px; text-align: right; }
+.words .say .s1 { font-family: var(--serif); font-size: 25px; color: #FFF6E4; letter-spacing: 0.06em; }
+.words .say .s1 .num { font-size: 36px; color: var(--gold); margin: 0 4px; }
+.words .say .s2 { margin-top: 12px; font-family: var(--serif); font-size: 15px; color: rgba(222, 226, 240, 0.7); letter-spacing: 0.05em; line-height: 1.8; }
+.words .say .s2 b { color: var(--ice); font-family: var(--latin); font-style: italic; font-size: 19px; }
+
+/* —— 叁 星夜钟摆 —— */
+.scene-clock { position: relative; padding: 80px 0 110px; min-height: 620px; }
+.astrolabe { position: absolute; right: -78px; top: 60px; }
+.clock-text { position: relative; width: 384px; margin-left: 56px; }
+.clock-text .big {
+  margin-top: 22px; font-size: 128px; line-height: 0.9; color: #FFF7E8;
+  text-shadow: 0 0 46px color-mix(in srgb, var(--ice) 40%, transparent);
+}
+.clock-text .hint { margin-top: 10px; font-family: var(--serif); font-size: 15px; color: rgba(214, 220, 238, 0.7); letter-spacing: 0.08em; }
+.clock-text .label { margin-top: 30px; font-family: var(--serif); font-weight: 700; font-size: 36px; color: var(--gold); letter-spacing: 0.16em; }
+.clock-text .desc { margin-top: 12px; font-family: var(--serif); font-size: 15.5px; line-height: 1.95; color: rgba(228, 230, 242, 0.8); }
+.ticket {
+  margin-top: 22px; display: inline-flex; align-items: center; gap: 14px;
+  padding: 10px 18px 10px 14px; border-radius: 999px;
+  border: 1px dashed color-mix(in srgb, var(--ice) 50%, transparent);
+  font-size: 13px; letter-spacing: 0.08em; color: rgba(222, 230, 246, 0.82);
+  transform: rotate(-2deg);
+}
+.ticket .num { font-size: 20px; color: var(--ice); }
+.spells { margin-top: 30px; }
+.spells .sk { font-family: var(--latin); font-style: italic; font-size: 13px; letter-spacing: 0.12em; color: rgba(214, 220, 238, 0.55); }
+.spells .sl { margin-top: 8px; font-family: var(--serif); font-size: 15.5px; line-height: 2; color: rgba(240, 236, 228, 0.9); }
+.spells .sl i { font-style: normal; font-family: var(--latin); font-style: italic; color: var(--gold); margin: 0 2px; }
+.spells .sl .sp { white-space: nowrap; }
+.spells .sl .dot { color: color-mix(in srgb, var(--gold) 55%, transparent); margin: 0 9px; }
+
+/* ================= 破晓 ================= */
+.dawn {
+  position: relative; height: 360px;
+  background: linear-gradient(180deg, var(--n1) 0%, var(--dawn) 34%, color-mix(in srgb, var(--blush) 80%, var(--dawn)) 62%, var(--blush) 78%, var(--paper) 100%);
+}
+.dawn svg { position: absolute; left: 0; top: 0; }
+.dawn .dawn-text { position: absolute; left: 60px; top: 112px; }
+.dawn .dawn-text .d1 { font-family: var(--latin); font-style: italic; font-size: 15px; letter-spacing: 0.3em; color: rgba(255, 246, 236, 0.8); }
+.dawn .dawn-text .d2 { margin-top: 10px; font-family: var(--serif); font-size: 22px; letter-spacing: 0.24em; color: #FFF8EE; text-shadow: 0 2px 18px rgba(60, 30, 60, 0.35); }
+
+/* ================= 白昼手帐 ================= */
+.paper { position: relative; background: var(--paper); color: var(--ink); padding-bottom: 10px; }
+.paper::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.5;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.42  0 0 0 0 0.33  0 0 0 0 0.22  0 0 0 0.16 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+.paper::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse 60% 18% at 100% 30%, color-mix(in srgb, var(--blush) 26%, transparent), transparent 70%),
+    radial-gradient(ellipse 50% 14% at 0% 66%, color-mix(in srgb, var(--pa) 8%, transparent), transparent 70%);
+}
+.paper > * { position: relative; z-index: 1; }
+.p-mark { font-family: var(--serif); font-size: 12.5px; letter-spacing: 0.42em; color: var(--pa); }
+.p-mark .cn { font-size: 15px; font-weight: 700; margin-right: 6px; letter-spacing: 0.1em; color: var(--seal); }
+.tape {
+  position: absolute; height: 26px; width: 118px;
+  background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--gold) 52%, transparent) 0 8px, color-mix(in srgb, var(--gold) 38%, transparent) 8px 16px);
+  opacity: 0.85; box-shadow: 0 1px 2px rgba(80, 60, 30, 0.12);
+}
+.tape.blue { background: repeating-linear-gradient(-45deg, rgba(120, 150, 190, 0.42) 0 7px, rgba(120, 150, 190, 0.28) 7px 14px); }
+.ghost-num {
+  position: absolute; font-family: var(--serif); font-weight: 700; line-height: 1;
+  color: color-mix(in srgb, var(--ink) 4%, transparent); pointer-events: none;
+}
+
+/* —— 肆 剪贴簿（私密） —— */
+.scene-scrap { position: relative; padding: 30px 46px 40px; }
+.scene-scrap .ghost-num { right: 26px; top: -10px; font-size: 210px; }
+.scrap-title { position: relative; display: inline-block; margin: 26px 0 0 14px; transform: rotate(-2deg); }
+.scrap-title .tape { left: -24px; top: -14px; transform: rotate(-8deg); }
+.scrap-title h2 { font-family: var(--serif); font-weight: 700; font-size: 40px; letter-spacing: 0.08em; color: var(--ink); }
+.scrap-title .aside { margin-top: 6px; font-family: var(--latin); font-style: italic; font-size: 14px; color: var(--seal); letter-spacing: 0.08em; }
+.cloud-cap { margin: 34px 0 0 30px; font-family: var(--latin); font-style: italic; font-size: 13px; color: color-mix(in srgb, var(--ink) 50%, transparent); letter-spacing: 0.1em; }
+.cloud { padding: 12px 20px 0; text-align: center; line-height: 1.7; }
+.cloud span { display: inline-block; margin: 6px 14px; font-family: var(--serif); white-space: nowrap; }
+.cloud .t-ink { color: var(--ink); }
+.cloud .t-accent { color: var(--pa); background: linear-gradient(180deg, transparent 62%, color-mix(in srgb, var(--gold) 40%, transparent) 62%, color-mix(in srgb, var(--gold) 40%, transparent) 92%, transparent 92%); padding: 0 4px; }
+.cloud .t-seal { color: var(--seal); }
+.cloud .t-blue { color: var(--blue); font-style: italic; }
+.clip-a {
+  position: relative; width: 560px; margin: 56px 0 0 4px; padding: 40px 40px 64px;
+  background: #FFFDF7; transform: rotate(-1.6deg);
+  box-shadow: 0 18px 34px -16px rgba(70, 48, 24, 0.38), 0 1px 0 rgba(70, 48, 24, 0.06);
+}
+.clip-a .tape { left: 210px; top: -13px; transform: rotate(3deg); }
+.clip-a .q-glyph { position: absolute; left: -22px; top: -58px; font-family: var(--latin); font-weight: 700; font-size: 150px; line-height: 1; color: color-mix(in srgb, var(--seal) 70%, transparent); }
+.clip-a .ck { position: relative; font-size: 12.5px; letter-spacing: 0.24em; color: var(--seal); }
+.clip-a .cq { position: relative; margin-top: 14px; font-family: var(--serif); font-size: 23px; line-height: 1.72; color: var(--ink); letter-spacing: 0.03em; }
+.clip-a .os { margin-top: 18px; padding-top: 14px; border-top: 1px dashed color-mix(in srgb, var(--ink) 18%, transparent); font-family: var(--serif); font-size: 14.5px; line-height: 1.8; color: var(--blue); }
+.clip-a .os b { font-family: var(--latin); font-style: italic; font-weight: 700; margin-right: 6px; }
+.clip-b {
+  position: relative; width: 360px; margin: 26px 10px 0 auto; padding: 34px 28px 24px;
+  background: repeating-linear-gradient(180deg, #F2F5F8 0 31px, rgba(60, 90, 128, 0.14) 31px 32px);
+  transform: rotate(2.4deg);
+  box-shadow: 0 16px 30px -16px rgba(40, 56, 80, 0.4);
+}
+.clip-b.overlap { margin-top: -34px; }
+.clip-b .pin { position: absolute; left: 50%; top: -9px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #F09A86, var(--seal) 60%, #6E1F14); box-shadow: 0 3px 6px rgba(0,0,0,0.3); }
+.clip-b .postmark { position: absolute; right: 14px; top: 10px; }
+.clip-b .ck { font-size: 12px; letter-spacing: 0.2em; color: var(--blue); }
+.clip-b .cq { margin-top: 10px; font-family: var(--serif); font-size: 17px; line-height: 1.9; color: var(--ink); }
+.clip-b .cf { margin-top: 12px; font-family: var(--latin); font-style: italic; font-size: 13px; color: color-mix(in srgb, var(--ink) 60%, transparent); }
+.notebook {
+  position: relative; margin: 46px 40px 0 64px; padding: 34px 32px 22px 74px;
+  background:
+    linear-gradient(90deg, transparent 52px, color-mix(in srgb, var(--seal) 45%, transparent) 52px, color-mix(in srgb, var(--seal) 45%, transparent) 53px, transparent 53px),
+    repeating-linear-gradient(180deg, #FFFEF8 0 35px, rgba(60, 90, 128, 0.16) 35px 36px);
+  transform: rotate(-0.9deg);
+  box-shadow: 0 14px 28px -16px rgba(70, 48, 24, 0.35);
+}
+.notebook .holes { position: absolute; left: 18px; top: 22px; bottom: 22px; width: 14px; background: radial-gradient(circle, color-mix(in srgb, var(--paper) 100%, #000 12%) 4.5px, transparent 5px) 0 0 / 14px 36px repeat-y; }
+.notebook .nh { font-family: var(--latin); font-style: italic; font-size: 13px; letter-spacing: 0.1em; color: var(--seal); line-height: 36px; margin-top: -32px; }
+.notebook .nl { font-family: var(--serif); font-size: 16.5px; line-height: 36px; color: var(--ink); }
+.notebook .nl b { color: var(--pa); font-weight: 400; margin-right: 6px; }
+.diary-stamp { position: relative; display: flex; align-items: center; gap: 22px; margin: 44px 30px 0 auto; width: 470px; }
+.diary-stamp svg { flex: 0 0 auto; transform: rotate(-14deg); }
+.diary-stamp .dt { font-family: var(--serif); font-size: 16px; line-height: 1.9; color: var(--ink); }
+.diary-stamp .dt .num { font-size: 30px; color: var(--seal); margin: 0 3px; }
+
+/* —— 肆 封缄（群聊公开） —— */
+.scene-sealed { position: relative; display: flex; align-items: center; gap: 34px; padding: 40px 56px 50px 40px; }
+.scene-sealed .env { flex: 0 0 auto; transform: rotate(-5deg); filter: drop-shadow(0 16px 20px rgba(70, 48, 24, 0.25)); }
+.scene-sealed .st { flex: 1; }
+.scene-sealed h2 { margin-top: 12px; font-family: var(--serif); font-weight: 700; font-size: 28px; line-height: 1.5; letter-spacing: 0.06em; }
+.scene-sealed .sq { margin-top: 14px; font-family: var(--serif); font-size: 16px; line-height: 1.85; color: color-mix(in srgb, var(--ink) 78%, transparent); }
+.scene-sealed .sq em { font-style: normal; color: var(--pa); }
+.scene-sealed .sd { margin-top: 10px; font-family: var(--serif); font-size: 15px; color: var(--ink); }
+.scene-sealed .sd .num { font-size: 24px; color: var(--seal); margin: 0 2px; }
+.scene-sealed .teaser { margin-top: 16px; font-size: 13px; letter-spacing: 0.06em; color: color-mix(in srgb, var(--ink) 60%, transparent); }
+.scene-sealed .teaser b { color: var(--seal); font-family: var(--latin); }
+
+/* —— 伍 群聊烟火 —— */
+.scene-fire { position: relative; padding: 50px 0 20px; }
+.fire-head { padding: 0 56px; text-align: right; }
+.fire-head .l1 { margin-top: 14px; font-family: var(--serif); font-size: 19px; letter-spacing: 0.1em; color: color-mix(in srgb, var(--ink) 82%, transparent); }
+.fire-head .big { font-size: 128px; line-height: 0.86; color: var(--seal); margin: 0 6px; }
+.fire-head .l2 { margin-top: 6px; font-family: var(--serif); font-size: 15px; letter-spacing: 0.08em; color: color-mix(in srgb, var(--ink) 60%, transparent); }
+.fire-head .l2 b { font-family: var(--latin); font-style: italic; color: var(--pa); font-size: 20px; margin: 0 2px; }
+.fireworks { display: block; margin-top: 14px; }
+.zine { display: grid; grid-template-columns: 1fr 1fr; column-gap: 70px; row-gap: 26px; padding: 30px 64px 30px; }
+.zine .zi { position: relative; padding-top: 18px; }
+.zine .zi:nth-child(even) { transform: translateY(46px); text-align: right; }
+.zine .zi svg { position: absolute; top: 0; }
+.zine .zi:nth-child(odd) svg { left: 0; }
+.zine .zi:nth-child(even) svg { right: 0; }
+.zine .zt { font-size: 12.5px; letter-spacing: 0.3em; color: var(--seal); }
+.zine .zv { margin-top: 8px; font-family: var(--serif); font-weight: 700; font-size: 32px; letter-spacing: 0.02em; color: var(--ink); }
+.zine .zd { margin-top: 6px; font-family: var(--serif); font-size: 13.5px; line-height: 1.75; color: color-mix(in srgb, var(--ink) 62%, transparent); }
+.zine-pad { height: 46px; }
+
+/* —— 陆 人品山水 —— */
+.scene-luck { position: relative; padding: 60px 0 10px; }
+.scene-luck .p-mark { padding: 0 60px; }
+.luck-prose { padding: 26px 60px 0; font-family: var(--serif); font-size: 20px; line-height: 2.25; letter-spacing: 0.04em; color: var(--ink); }
+.luck-prose .num { font-size: 42px; color: var(--pa); margin: 0 5px; line-height: 1; }
+.luck-prose .num.seal { color: var(--seal); }
+.luck-prose .num.blue { color: var(--blue); }
+.luck-prose .soft { color: color-mix(in srgb, var(--ink) 58%, transparent); font-size: 16px; }
+.mountains { display: block; margin-top: 18px; }
+.luck-cap { padding: 6px 60px 0; text-align: right; font-family: var(--latin); font-style: italic; font-size: 13px; letter-spacing: 0.08em; color: color-mix(in srgb, var(--ink) 48%, transparent); }
+
+/* —— 柒 信 —— */
+.scene-letter { position: relative; padding: 70px 0 40px; }
+.letter-photo {
+  position: absolute; right: 38px; top: 54px; width: 292px; padding: 12px 12px 48px;
+  background: #FFFFFF; transform: rotate(4.5deg);
+  box-shadow: 0 22px 40px -18px rgba(60, 40, 20, 0.45);
+}
+.letter-photo img { display: block; width: 268px; height: 268px; object-fit: cover; }
+.letter-photo .cap { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; font-family: var(--latin); font-style: italic; font-size: 13px; color: color-mix(in srgb, var(--ink) 60%, transparent); }
+.letter-photo .tape { left: 92px; top: -14px; transform: rotate(-4deg); }
+.letter-head { position: relative; padding: 0 0 0 60px; width: 470px; }
+.letter-head .lk { margin-top: 24px; font-family: var(--latin); font-style: italic; font-size: 14px; letter-spacing: 0.2em; color: var(--pa); }
+.letter-head h2 { margin-top: 6px; font-family: var(--serif); font-weight: 700; font-size: 44px; line-height: 1.3; letter-spacing: 0.06em; }
+.letter-head .lt { margin-top: 10px; font-size: 13.5px; letter-spacing: 0.1em; color: color-mix(in srgb, var(--ink) 58%, transparent); }
+.letter-sheet {
+  position: relative; z-index: 2; width: 700px; margin: 118px 0 0 40px; padding: 60px 58px 46px;
+  background:
+    repeating-linear-gradient(180deg, transparent 0 37px, color-mix(in srgb, var(--pa) 16%, transparent) 37px 38px) 0 60px / 100% calc(100% - 150px) no-repeat,
+    #FFFCF5;
+  transform: rotate(-0.8deg);
+  box-shadow: 0 30px 50px -24px rgba(60, 40, 20, 0.45), 0 2px 0 rgba(60, 40, 20, 0.05);
+}
+.letter-sheet .postmark { position: absolute; right: 30px; top: 22px; }
+.letter-sheet .salute { font-family: var(--serif); font-size: 18px; color: var(--ink); line-height: 38px; }
+.letter-sheet .prose { margin-top: 0; font-family: var(--serif); font-size: 17.5px; line-height: 38px; color: var(--ink); text-indent: 2em; letter-spacing: 0.02em; }
+.letter-sheet .ps { margin-top: 0; font-family: var(--serif); font-size: 16px; line-height: 38px; color: color-mix(in srgb, var(--ink) 80%, transparent); }
+.letter-sheet .ps b { font-family: var(--latin); font-style: italic; color: var(--seal); margin-right: 8px; }
+.letter-sheet .sign { margin-top: 26px; display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
+.letter-sheet .sign .s1 { font-family: var(--serif); font-size: 14.5px; color: color-mix(in srgb, var(--ink) 66%, transparent); text-align: right; line-height: 1.6; }
+.letter-sheet .sign .s1 .num { display: block; font-size: 30px; color: var(--ink); letter-spacing: 0.02em; }
+.sig-avatar { position: relative; width: 52px; height: 52px; flex: 0 0 auto; }
+.sig-avatar img { display: block; width: 52px; height: 52px; border-radius: 50%; object-fit: cover; background: #FFFDF7; box-shadow: 0 0 0 1px color-mix(in srgb, var(--pa) 45%, transparent), 0 6px 14px -6px rgba(60, 40, 20, 0.35); }
+.sig-avatar::after { content: ""; position: absolute; left: -5px; top: -4px; width: 60px; height: 58px; border-radius: 50%; border: 0.8px solid color-mix(in srgb, var(--pa) 40%, transparent); transform: rotate(-16deg); }
+.sig-avatar.sm { width: 40px; height: 40px; }
+.sig-avatar.sm img { width: 40px; height: 40px; }
+.sig-avatar.sm::after { left: -4px; top: -3px; width: 47px; height: 45px; }
+.pull { position: relative; padding: 76px 60px 50px 60px; }
+.pull .q-glyph { position: absolute; left: 30px; top: 40px; font-family: var(--latin); font-weight: 700; font-size: 280px; line-height: 1; color: color-mix(in srgb, var(--gold) 45%, transparent); }
+.pull .pq { position: relative; margin: 60px 0 0 70px; width: 480px; font-family: var(--serif); font-size: 28px; line-height: 1.75; letter-spacing: 0.04em; color: var(--ink); }
+.pull .pf { position: relative; margin-top: 28px; display: flex; align-items: center; justify-content: flex-end; gap: 14px; font-family: var(--latin); font-style: italic; font-size: 20px; color: color-mix(in srgb, var(--ink) 75%, transparent); }
+.pull .ps { position: relative; margin: 30px 0 0 70px; width: 600px; font-family: var(--serif); font-size: 15px; line-height: 1.9; color: color-mix(in srgb, var(--ink) 70%, transparent); }
+.pull .ps b { font-family: var(--latin); font-style: italic; color: var(--seal); margin-right: 8px; }
+.pull .polaroid { position: absolute; right: 46px; top: 40px; width: 168px; padding: 8px 8px 30px; background: #fff; transform: rotate(7deg); box-shadow: 0 16px 28px -14px rgba(60, 40, 20, 0.45); }
+.pull .polaroid img { display: block; width: 152px; height: 152px; object-fit: cover; }
+.pull .teaser { position: relative; margin: 30px 0 0 70px; font-size: 13px; letter-spacing: 0.06em; color: color-mix(in srgb, var(--ink) 55%, transparent); }
+.pull .teaser b { color: var(--seal); font-family: var(--latin); }
+
+/* —— 明信片（素昧平生） —— */
+.scene-postcard { position: relative; padding: 64px 0 40px; }
+.scene-postcard .p-mark { padding: 0 60px; }
+.pc-front { position: relative; width: 740px; margin: 30px 0 0 44px; padding: 14px; background: #FFFFFF; transform: rotate(-1.4deg); box-shadow: 0 26px 46px -22px rgba(60, 40, 20, 0.5); }
+.pc-front img { display: block; width: 712px; height: 430px; object-fit: cover; object-position: 50% 40%; }
+.pc-front .stamp { position: absolute; right: 30px; top: 30px; transform: rotate(5deg); }
+.pc-back {
+  position: relative; z-index: 2; width: 610px; margin: -70px 40px 0 auto; padding: 34px 36px 30px;
+  background: #FFFDF7; transform: rotate(1.2deg);
+  box-shadow: 0 22px 40px -20px rgba(60, 40, 20, 0.45);
+  display: flex; gap: 26px;
+}
+.pc-back .msg { flex: 1.4; font-family: var(--serif); font-size: 15.5px; line-height: 1.95; color: var(--ink); }
+.pc-back .msg h3 { font-family: var(--serif); font-size: 24px; font-weight: 700; letter-spacing: 0.06em; margin-bottom: 10px; }
+.pc-back .addr { flex: 1; border-left: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); padding-left: 22px; }
+.pc-back .addr .al { border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); font-family: var(--serif); font-size: 15px; line-height: 40px; color: var(--ink); }
+.pc-back .addr .al.k { font-family: var(--latin); font-style: italic; font-size: 13px; color: var(--pa); }
+
+/* —— 尾声 —— */
+.coda { position: relative; padding: 50px 60px 56px; }
+.coda .cl { font-family: var(--serif); font-size: 15px; line-height: 2; color: color-mix(in srgb, var(--ink) 72%, transparent); width: 520px; }
+.coda .cl .num { font-size: 22px; color: var(--pa); margin: 0 2px; }
+.coda .cta { margin-top: 18px; display: flex; justify-content: space-between; align-items: flex-end; }
+.coda .cta .c1 { font-family: var(--latin); font-size: 11px; letter-spacing: 0.4em; color: color-mix(in srgb, var(--ink) 45%, transparent); }
+.coda .cta .c2 { font-size: 13.5px; letter-spacing: 0.08em; color: color-mix(in srgb, var(--ink) 70%, transparent); }
+.coda .cta .c2 b { color: var(--seal); font-family: var(--latin); font-size: 15px; }
+</style>
+</head>
+<body>
+{% set cn = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖'] %}
+{% set sec = namespace(n=0) %}
+{% macro star4(x, y, s, fill, op=1) -%}
+<path d="M {{ x }},{{ (y - s) | round(1) }} L {{ (x + s * 0.22) | round(1) }},{{ (y - s * 0.22) | round(1) }} L {{ (x + s) | round(1) }},{{ y }} L {{ (x + s * 0.22) | round(1) }},{{ (y + s * 0.22) | round(1) }} L {{ x }},{{ (y + s) | round(1) }} L {{ (x - s * 0.22) | round(1) }},{{ (y + s * 0.22) | round(1) }} L {{ (x - s) | round(1) }},{{ y }} L {{ (x - s * 0.22) | round(1) }},{{ (y - s * 0.22) | round(1) }} Z" fill="{{ fill }}" opacity="{{ op }}" />
+{%- endmacro %}
+
+<div class="page">
+<!-- ======================================================= 长夜 ======================================================= -->
+<section class="night">
+  <svg class="starfield" viewBox="0 0 840 2400" width="840" height="2400" xmlns="http://www.w3.org/2000/svg" style="top: 640px;">
+    {% for s in stars_night %}
+      {% if s.sparkle %}{{ star4(s.x, s.y, s.r * 4.2, '#FFF6E0', s.o) }}{% else %}<circle cx="{{ s.x }}" cy="{{ s.y }}" r="{{ s.r }}" fill="#F4F1FF" opacity="{{ s.o }}" />{% endif %}
+    {% endfor %}
+  </svg>
+
+  <!-- —— 封面：全出血插画 × 竖排巨字 × 轨道手绘线 —— -->
+  <header class="cover">
+    <svg class="cover-fx" viewBox="0 0 840 1100" width="840" height="1100" xmlns="http://www.w3.org/2000/svg" style="z-index: 0;">
+      {% for s in stars_cover %}
+        {% if s.y > 560 %}<circle cx="{{ s.x }}" cy="{{ s.y }}" r="{{ s.r }}" fill="#F4F1FF" opacity="{{ s.o }}" />{% endif %}
+      {% endfor %}
+    </svg>
+    {% if hero_art %}<img class="cover-art" src="{{ hero_art }}" alt="Moonlark" />{% endif %}
+    <div class="cover-veil"></div>
+    <div class="ghost-year">{{ year }}</div>
+    <svg class="cover-fx" viewBox="0 0 840 1100" width="840" height="1100" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="bokehG" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="{{ C_GOLD }}" stop-opacity="0.9" />
+          <stop offset="100%" stop-color="{{ C_GOLD }}" stop-opacity="0" />
+        </radialGradient>
+      </defs>
+      <!-- 手绘轨道 -->
+      <ellipse cx="430" cy="820" rx="560" ry="118" transform="rotate(-8 430 820)" fill="none" stroke="{{ C_GOLD }}" stroke-opacity="0.34" stroke-width="0.9" />
+      <ellipse cx="452" cy="834" rx="600" ry="146" transform="rotate(-10 452 834)" fill="none" stroke="{{ C_ICE }}" stroke-opacity="0.16" stroke-width="0.7" stroke-dasharray="2 6" />
+      {{ star4(118, 905, 7, C_GOLD, 0.9) }}
+      {{ star4(762, 700, 5, '#FFF6E0', 0.85) }}
+      <circle cx="606" cy="734" r="2.2" fill="{{ C_GOLD }}" />
+      {% for b in bokeh %}
+        {% if b.x < 160 or b.x > 690 %}<circle cx="{{ b.x }}" cy="{{ b.y }}" r="{{ b.r }}" fill="url(#bokehG)" opacity="{{ (b.o * 2.2) | round(3) }}" />{% endif %}
+      {% endfor %}
+    </svg>
+
+    <div class="spine">MOONLARK <b>✦</b> 月光备忘录 <b>✦</b> {{ year_roman }}</div>
+    <div class="edition">№ {{ "%03d" | format(bond.fav_rank) }} — {% if is_private %}Private Edition{% else %}Shared Edition{% endif %}<em>{% if is_private %}私藏典藏版{% else %}群聊分享版{% endif %}</em></div>
+
+    <div class="kw-block">
+      <div class="kw-halo"></div>
+      <div class="kw-main">{{ keyword.keyword }}</div>
+      <div class="kw-aside">
+        <div class="kw-kicker">{{ year }} · 年度关键词</div>
+        <div class="hanko">{{ year_seal }}</div>
+      </div>
+    </div>
+
+    <div class="cover-name">
+      <div class="who">
+        <div class="avatar">
+          {% if avatar_uri %}<img src="{{ avatar_uri }}" alt="avatar" />{% else %}<div class="avatar-fb">{{ bond.nickname[:1] }}</div>{% endif %}
+        </div>
+        <div class="to-kicker">A Year Under the Moon — for</div>
+      </div>
+      <div class="nickname">{{ bond.nickname }}</div>
+      <div class="since">
+        {% if bond.is_new_this_year %}
+          初遇于 {{ bond.register_date }}，今年已相伴<span class="num">{{ bond.days_known }}</span>天
+        {% else %}
+          始于 {{ bond.register_date }}，与 Moonlark 相识<span class="num">{{ bond.days_known }}</span>天
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="cover-poem">
+      <svg width="120" height="16" viewBox="0 0 120 16" xmlns="http://www.w3.org/2000/svg"><path d="M2 10 C 22 2, 38 15, 58 8 S 96 3, 118 9" fill="none" stroke="{{ C_GOLD }}" stroke-width="1.1" stroke-linecap="round" opacity="0.8" /></svg>
+      <p>{{ keyword.subtitle }}</p>
+      <div class="persona-line">
+        <span class="p-title">✦ {{ persona.title }}</span>
+        <span class="p-tags">{{ persona.sub_tags | join(' / ') }}</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- —— 壹 · 十二轮月亮 —— -->
+  {% if active_months > 0 %}
+  {% set sec.n = sec.n + 1 %}
+  <section class="scene-moons">
+    <div class="mark mark-v"><span class="cn">{{ cn[sec.n - 1] }}</span>月相星轨</div>
+    <div class="moons-head">
+      <span class="lead">这一年，你点亮了</span>
+      <span class="num big">{{ active_months }}</span>
+      <span class="tail">轮月亮</span>
+    </div>
+    <div class="moons-sub">月份挂得越高，你们聊得越多；最圆的那一轮，挂在 <b>{{ peak_month }} 月</b> 的夜空。</div>
+    <svg class="moons-sky" viewBox="0 0 {{ moon_sky.width }} {{ moon_sky.height }}" width="840" height="{{ (moon_sky.height * 840 / moon_sky.width) | round(0) | int }}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="moonFull" cx="38%" cy="34%" r="70%">
+          <stop offset="0%" stop-color="#FFFBEE" />
+          <stop offset="62%" stop-color="{{ C_GOLD }}" />
+          <stop offset="100%" stop-color="#B48743" />
+        </radialGradient>
+        <radialGradient id="moonHalo" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="{{ C_GOLD }}" stop-opacity="0.45" />
+          <stop offset="100%" stop-color="{{ C_GOLD }}" stop-opacity="0" />
+        </radialGradient>
+      </defs>
+      <path d="{{ moon_sky.trail }}" fill="none" stroke="{{ C_GOLD }}" stroke-opacity="0.32" stroke-width="1" stroke-dasharray="1.5 5" stroke-linecap="round" />
+      {% for m in moon_sky.moons %}
+        {% set cx = m.cx %}{% set cy = m.cy %}{% set r = m.r %}
+        {% if m.phase > 0 %}<circle cx="{{ cx }}" cy="{{ cy }}" r="{{ (r * 2.4) | round(1) }}" fill="url(#moonHalo)" opacity="{{ m.opacity }}" />{% endif %}
+        {% if m.phase == 0 %}
+          <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ r }}" fill="none" stroke="rgba(220,226,246,0.32)" stroke-width="0.8" stroke-dasharray="1.6 2.4" />
+        {% elif m.phase == 1 %}
+          <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ r }}" fill="#1A2246" stroke="rgba(240,207,142,0.3)" stroke-width="0.6" />
+          <path d="M {{ cx }},{{ (cy - r) | round(1) }} A {{ r }},{{ r }} 0 0,1 {{ cx }},{{ (cy + r) | round(1) }} A {{ (r * 0.55) | round(1) }},{{ r }} 0 0,0 {{ cx }},{{ (cy - r) | round(1) }} Z" fill="{{ C_GOLD }}" opacity="0.9" />
+        {% elif m.phase == 2 %}
+          <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ r }}" fill="#1A2246" stroke="rgba(240,207,142,0.36)" stroke-width="0.6" />
+          <path d="M {{ cx }},{{ (cy - r) | round(1) }} A {{ r }},{{ r }} 0 0,1 {{ cx }},{{ (cy + r) | round(1) }} Z" fill="{{ C_GOLD }}" opacity="0.95" />
+        {% elif m.phase == 3 %}
+          <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ r }}" fill="#1A2246" />
+          <path d="M {{ cx }},{{ (cy - r) | round(1) }} A {{ r }},{{ r }} 0 0,1 {{ cx }},{{ (cy + r) | round(1) }} A {{ (r * 0.48) | round(1) }},{{ r }} 0 0,1 {{ cx }},{{ (cy - r) | round(1) }} Z" fill="url(#moonFull)" />
+        {% else %}
+          <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ r }}" fill="url(#moonFull)" />
+          <circle cx="{{ (cx - r * 0.3) | round(1) }}" cy="{{ (cy - r * 0.15) | round(1) }}" r="{{ (r * 0.16) | round(1) }}" fill="#C99C55" opacity="0.28" />
+          <circle cx="{{ (cx + r * 0.25) | round(1) }}" cy="{{ (cy + r * 0.3) | round(1) }}" r="{{ (r * 0.1) | round(1) }}" fill="#C99C55" opacity="0.25" />
+        {% endif %}
+        {% if m.is_peak %}
+          <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ (r + 8) | round(1) }}" fill="none" stroke="{{ C_GOLD }}" stroke-width="0.7" stroke-dasharray="2 3" opacity="0.8" />
+          <text x="{{ cx }}" y="{{ (cy - r - 18) | round(1) }}" text-anchor="{% if cx > 680 %}end{% else %}middle{% endif %}" font-family="Bitstream Charter, serif" font-style="italic" font-size="13" fill="{{ C_GOLD }}" letter-spacing="1">{{ m.roman }} · full moon</text>
+        {% endif %}
+        <text x="{{ cx }}" y="{{ m.label_y }}" text-anchor="middle" font-family="Noto Serif CJK SC, serif" font-size="{% if m.is_peak %}13{% else %}10.5{% endif %}" font-weight="{% if m.is_peak %}700{% else %}400{% endif %}" fill="{% if m.is_peak %}{{ C_GOLD }}{% else %}rgba(214,220,238,0.55){% endif %}">{{ m.month }}月</text>
+      {% endfor %}
+    </svg>
+  </section>
+  {% endif %}
+
+  <!-- —— 贰 · 羁绊（情感核心） —— -->
+  {% set sec.n = sec.n + 1 %}
+  <section class="scene-bond">
+    <div class="ghost-cn">羁绊</div>
+    <div class="mark"><span class="cn">{{ cn[sec.n - 1] }}</span>你与月月的羁绊</div>
+    <div class="affinity">
+      <div class="aff-num">{{ bond.fav_display }}</div>
+      <div class="aff-side">
+        <div class="k">affinity · 好感度</div>
+        <div class="lv">{{ bond.fav_level_name }}</div>
+        {% if yoy and yoy.fav_delta_display != 0 %}
+        <div class="yoy">较 {{ yoy.baseline_year }} 年末 {% if yoy.fav_delta_display > 0 %}+{% endif %}{{ yoy.fav_delta_display }}</div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="rank-note">
+      <svg width="58" height="58" viewBox="0 0 58 58" xmlns="http://www.w3.org/2000/svg">
+        <path d="M50 46 C 30 46, 14 36, 10 10" fill="none" stroke="{{ C_GOLD }}" stroke-width="1" stroke-linecap="round" opacity="0.75" />
+        <path d="M5 16 L10 8 L15 15" fill="none" stroke="{{ C_GOLD }}" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" opacity="0.75" />
+      </svg>
+      <div class="r1">全服第<span class="num">{{ bond.fav_rank }}</span>/ {{ bond.total_registered }} 位</div>
+      <div class="r2">比 {{ bond.fav_percentile }}% 的伙伴，离月月更近一点。</div>
+    </div>
+
+    <svg class="constellation" viewBox="0 0 {{ bond_constellation.width }} {{ bond_constellation.height }}" width="760" height="{{ (bond_constellation.height * 760 / bond_constellation.width) | round(0) | int }}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="nodeHalo" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="{{ C_GOLD }}" stop-opacity="0.55" />
+          <stop offset="100%" stop-color="{{ C_GOLD }}" stop-opacity="0" />
+        </radialGradient>
+      </defs>
+      <!-- 星座尽头的月亮 -->
+      <path d="M 700,14 a 16,16 0 1 0 12,26 a 12.5,12.5 0 1 1 -12,-26 Z" fill="{{ C_GOLD }}" opacity="0.85" />
+      <path d="M 626,50 Q 660,30 688,28" fill="none" stroke="{{ C_GOLD }}" stroke-opacity="0.35" stroke-width="0.8" stroke-dasharray="1.5 4" />
+      {% for seg in bond_constellation.segments %}
+        <line x1="{{ seg.x1 }}" y1="{{ seg.y1 }}" x2="{{ seg.x2 }}" y2="{{ seg.y2 }}" stroke="{% if seg.lit %}{{ C_GOLD }}{% else %}rgba(214,220,238,0.28){% endif %}" stroke-width="{% if seg.lit %}1.3{% else %}0.8{% endif %}" {% if not seg.lit %}stroke-dasharray="2 5"{% endif %} stroke-linecap="round" />
+      {% endfor %}
+      {% for node in bond_constellation.nodes %}
+        {% if node.state == 'current' %}
+          <circle cx="{{ node.x }}" cy="{{ node.y }}" r="30" fill="url(#nodeHalo)" />
+          <circle cx="{{ node.x }}" cy="{{ node.y }}" r="15" fill="none" stroke="{{ C_GOLD }}" stroke-width="0.8" opacity="0.7" />
+          {{ star4(node.x, node.y, 11, '#FFF6E0') }}
+          <text x="{% if node.x > 560 %}{{ (node.x - 24) | round(1) }}{% else %}{{ (node.x + 22) | round(1) }}{% endif %}" y="{{ (node.y - 16) | round(1) }}" text-anchor="{% if node.x > 560 %}end{% else %}start{% endif %}" font-family="Bitstream Charter, serif" font-style="italic" font-size="12" fill="{{ C_GOLD }}" opacity="0.9">you are here</text>
+        {% elif node.state == 'passed' %}
+          <circle cx="{{ node.x }}" cy="{{ node.y }}" r="10" fill="url(#nodeHalo)" opacity="0.7" />
+          <circle cx="{{ node.x }}" cy="{{ node.y }}" r="4.2" fill="{{ C_GOLD }}" />
+        {% else %}
+          <circle cx="{{ node.x }}" cy="{{ node.y }}" r="3.6" fill="{{ C_N1 }}" stroke="rgba(214,220,238,0.45)" stroke-width="0.9" />
+        {% endif %}
+        <text x="{{ node.x }}" y="{{ node.label_y }}" text-anchor="{% if loop.first %}start{% else %}middle{% endif %}" font-family="Noto Serif CJK SC, serif" font-size="{% if node.state == 'current' %}16{% else %}12.5{% endif %}" font-weight="{% if node.state == 'current' %}700{% else %}400{% endif %}" letter-spacing="1.5" fill="{% if node.state == 'current' %}{{ C_GOLD }}{% elif node.state == 'passed' %}#E6E2EE{% else %}rgba(214,220,238,0.42){% endif %}">{{ node.name }}</text>
+      {% endfor %}
+    </svg>
+
+    <!-- 散落的心动碎片：错位、留白、字号反差 -->
+    <div class="frags">
+      <div class="frag-row">
+        <div class="frag frag-rua">
+          <div class="fk">/RUA · 摸摸头</div>
+          {% if chat.rua_count > 0 %}
+          <div class="fv"><span class="num">{{ chat.rua_count }}</span><span class="u">次</span></div>
+          <div class="fd">最偏爱「{{ chat.rua_action_name }}」{% if chat.rua_rank > 0 %}，在全服排第 {{ chat.rua_rank }} 位{% endif %}。</div>
+          {% else %}
+          <div class="fv poetic">初次见面</div>
+          <div class="fd">试试发送 /rua，摸摸她的头喵～</div>
+          {% endif %}
+        </div>
+        <div class="frag frag-pro">
+          <div class="fk">月月主动想起你</div>
+          {% if chat.proactive_count > 0 %}
+          <div class="fv"><span class="num">{{ chat.proactive_count }}</span><span class="u">次</span></div>
+          <div class="fd">发呆的时候，她总忍不住<br />跑去敲你的私聊。</div>
+          {% else %}
+          <div class="fv poetic">蓄势待发</div>
+          <div class="fd">多来私聊混熟一点，<br />就会收到月月的突袭喵。</div>
+          {% endif %}
+        </div>
+      </div>
+      <div class="frag-row">
+        <div class="frag frag-judge">
+          <div class="fk">心动评判</div>
+          {% if chat.fav_judge_total > 0 %}
+          <div class="fv"><span class="num">+{{ chat.fav_judge_pos }}</span><span class="u">/ −{{ chat.fav_judge_neg }}</span></div>
+          <div class="fd">让她心头一暖 {{ chat.fav_judge_pos }} 次，好感净变动 {% if chat.fav_judge_net_display >= 0 %}+{% endif %}{{ chat.fav_judge_net_display }}。</div>
+          {% elif chat.session_event_count > 0 %}
+          <div class="fv"><span class="num">{{ chat.session_event_count }}</span><span class="u">段记忆</span></div>
+          <div class="fd">被她悄悄收藏起来的私聊片段。</div>
+          {% else %}
+          <div class="fv poetic">故事待续</div>
+          <div class="fd">明年和她多聊聊，把小本本写满吧。</div>
+          {% endif %}
+        </div>
+        {% if chat.daily_stat_msg_count > 0 %}
+        <div class="frag frag-msg">
+          <div class="fk">CHAT · 畅聊</div>
+          <div class="fv"><span class="num">{{ "{:,}".format(chat.daily_stat_msg_count) }}</span><span class="u">条</span></div>
+          <div class="fd">私聊 {{ chat.daily_stat_private_msgs }} · 群聊 {{ chat.daily_stat_group_msgs }}</div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if chat.daily_stat_msg_count > 0 and chat.daily_stat_char_count > 0 %}
+    <div class="words">
+      <div class="ghost">{{ "{:,}".format(chat.daily_stat_char_count) }}</div>
+      <div class="say">
+        <div class="s1">你对月月倾诉了<span class="num">{{ "{:,}".format(chat.daily_stat_char_count) }}</span>个字</div>
+        <div class="s2">她认真回了你 <b>{{ chat.daily_stat_bot_replies }}</b> 次{% if chat.daily_stat_mentions > 0 %}，还被你 @ 了 <b>{{ chat.daily_stat_mentions }}</b> 次{% endif %}。<br />每一句，她都有好好放在心上。</div>
+      </div>
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- —— 叁 · 星夜钟摆 —— -->
+  {% if clock.total_samples > 0 %}
+  {% set sec.n = sec.n + 1 %}
+  {% set pc = polar_clock %}
+  <section class="scene-clock">
+    <svg class="astrolabe" viewBox="0 0 {{ pc.size }} {{ pc.size }}" width="470" height="470" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="petalG" cx="50%" cy="50%" r="50%">
+          <stop offset="12%" stop-color="#FFFFFF" stop-opacity="0.05" />
+          <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.55" />
+        </radialGradient>
+        <radialGradient id="coreG" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="{{ C_GOLD }}" stop-opacity="0.35" />
+          <stop offset="100%" stop-color="{{ C_GOLD }}" stop-opacity="0" />
+        </radialGradient>
+        <path id="nightArc" d="{{ pc.night_arc }}" />
+      </defs>
+      <circle cx="{{ pc.cx }}" cy="{{ pc.cy }}" r="{{ pc.r_ring + 30 }}" fill="url(#coreG)" opacity="0.35" />
+      <path d="{{ pc.night_sector }}" fill="{{ C_ICE }}" opacity="0.07" />
+      <circle cx="{{ pc.cx }}" cy="{{ pc.cy }}" r="{{ pc.r_ring }}" fill="none" stroke="{{ C_GOLD }}" stroke-opacity="0.38" stroke-width="0.8" />
+      <circle cx="{{ pc.cx }}" cy="{{ pc.cy }}" r="{{ pc.r_mid }}" fill="none" stroke="{{ C_GOLD }}" stroke-opacity="0.14" stroke-width="0.6" stroke-dasharray="1.5 4" />
+      {% for t in pc.ticks %}
+        <line x1="{{ t.x1 }}" y1="{{ t.y1 }}" x2="{{ t.x2 }}" y2="{{ t.y2 }}" stroke="{{ C_GOLD }}" stroke-opacity="{% if t.is_cardinal %}0.9{% else %}0.38{% endif %}" stroke-width="{% if t.is_cardinal %}1.3{% else %}0.7{% endif %}" />
+      {% endfor %}
+      {% for p in pc.petals %}
+        <path d="{{ p.d }}" fill="{% if p.is_peak %}{{ C_GOLD }}{% elif p.is_night %}{{ C_ICE }}{% else %}url(#petalG){% endif %}" fill-opacity="{% if p.is_peak %}0.95{% elif p.is_night %}{{ (0.35 + p.ratio * 0.5) | round(2) }}{% else %}0.9{% endif %}" stroke="{% if p.is_peak %}#FFF4D6{% else %}rgba(255,255,255,0.35){% endif %}" stroke-width="0.6" />
+        <circle cx="{{ p.tip_x }}" cy="{{ p.tip_y }}" r="{% if p.is_peak %}3.6{% else %}1.5{% endif %}" fill="{% if p.is_peak %}#FFF6DE{% else %}{{ C_GOLD }}{% endif %}" opacity="0.95" />
+      {% endfor %}
+      <circle cx="{{ pc.cx }}" cy="{{ pc.cy }}" r="{{ pc.r_inner - 4 }}" fill="{{ C_N0 }}" stroke="{{ C_GOLD }}" stroke-opacity="0.5" stroke-width="0.8" />
+      <path d="M {{ pc.cx + 6 }},{{ pc.cy - 16 }} a 15,15 0 1 0 10,24 a 11.5,11.5 0 1 1 -10,-24 Z" fill="{{ C_GOLD }}" opacity="0.9" />
+      <text font-family="Noto Serif CJK SC, serif" font-size="11" fill="{{ C_ICE }}" letter-spacing="3" opacity="0.85"><textPath href="#nightArc" startOffset="4%">深 夜 · 22:00 — 05:00</textPath></text>
+      <text x="{{ pc.cx }}" y="{{ pc.cy - pc.r_ring + 24 }}" text-anchor="middle" font-family="Noto Serif CJK SC, serif" font-size="11" fill="{{ C_GOLD }}" opacity="0.85">子</text>
+      <text x="{{ pc.cx + pc.r_ring - 20 }}" y="{{ pc.cy + 4 }}" text-anchor="middle" font-family="Noto Serif CJK SC, serif" font-size="11" fill="rgba(214,220,238,0.6)">卯</text>
+      <text x="{{ pc.cx }}" y="{{ pc.cy + pc.r_ring - 16 }}" text-anchor="middle" font-family="Noto Serif CJK SC, serif" font-size="11" fill="rgba(214,220,238,0.6)">午</text>
+      <text x="{{ pc.cx - pc.r_ring + 20 }}" y="{{ pc.cy + 4 }}" text-anchor="middle" font-family="Noto Serif CJK SC, serif" font-size="11" fill="rgba(214,220,238,0.6)">酉</text>
+    </svg>
+
+    <div class="clock-text">
+      <div class="mark"><span class="cn">{{ cn[sec.n - 1] }}</span>星夜钟摆</div>
+      <div class="num big">{{ "%02d" | format(clock.peak_hour) }}:00</div>
+      <div class="hint">—— 你们最常在这个时刻相遇</div>
+      <div class="label">{{ clock.clock_label }}</div>
+      <div class="desc">
+        {% if clock.latest_night %}
+        当城市渐渐睡去，你的消息还会准时亮起。这一年最晚的一次陪聊，月月一直醒着等你。
+        {% else %}
+        每一次准时冒泡的钟摆，都被这朵夜之花一瓣一瓣记了下来。
+        {% endif %}
+      </div>
+      {% if clock.latest_night %}
+      <div class="ticket">
+        <svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M9.5 1.5a6.5 6.5 0 1 0 5 10.6A5.2 5.2 0 0 1 9.5 1.5Z" fill="{{ C_ICE }}" /></svg>
+        <span>最晚的一夜 · {{ clock.latest_night.date }}</span><span class="num">{{ clock.latest_night.time }}</span>
+      </div>
+      {% endif %}
+      {% if chat.top_tools %}
+      <div class="spells">
+        <div class="sk">little spells she cast for you</div>
+        <div class="sl">
+          {% for t in chat.top_tools[:4] %}<span class="sp">{{ t.name }}<i>×{{ t.count }}</i></span>{% if not loop.last %}<span class="dot">✦</span>{% endif %}{% endfor %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+</section>
+
+<!-- ======================================================= 破晓 ======================================================= -->
+<section class="dawn">
+  <svg viewBox="0 0 840 360" width="840" height="360" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <radialGradient id="sunrise" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#FFF4E2" stop-opacity="0.9" />
+        <stop offset="100%" stop-color="#FFF4E2" stop-opacity="0" />
+      </radialGradient>
+    </defs>
+    {% for s in stars_cover[:26] %}<circle cx="{{ s.x }}" cy="{{ (s.y * 0.12) | round(1) }}" r="{{ s.r }}" fill="#FFFFFF" opacity="{{ (s.o * 0.6) | round(2) }}" />{% endfor %}
+    <circle cx="690" cy="210" r="120" fill="url(#sunrise)" opacity="0.55" />
+    <path d="M 700,92 a 26,26 0 1 0 20,42 a 20,20 0 1 1 -20,-42 Z" fill="#FFF6E8" opacity="0.7" />
+    <path d="M0,262 C 90,236 170,250 250,232 S 420,206 520,228 S 700,214 840,236 L840,360 L0,360 Z" fill="{{ C_PAPER }}" opacity="0.28" />
+    <path d="M0,292 C 120,270 210,290 330,272 S 540,258 640,280 S 780,268 840,276 L840,360 L0,360 Z" fill="{{ C_PAPER }}" opacity="0.5" />
+    <path d="M0,326 C 140,306 260,326 400,312 S 640,300 840,318 L840,360 L0,360 Z" fill="{{ C_PAPER }}" />
+    <path d="M 60,228 q 10,-8 20,0 q 10,-8 20,0" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1" />
+    <path d="M 118,212 q 7,-6 14,0 q 7,-6 14,0" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="0.9" />
+  </svg>
+  <div class="dawn-text">
+    <div class="d1">— dawn —</div>
+    <div class="d2">长夜将尽，翻开白昼的手帐</div>
+  </div>
+</section>
+
+<!-- ======================================================= 白昼手帐 ======================================================= -->
+<section class="paper">
+
+  {% if is_private and (private.chat.top_topics or private.chat.best_fav_moment or private.chat.proactive_samples or private.chat.memories or chat.diary_mentions > 0 or chat.blog_mentions > 0) %}
+  {% set sec.n = sec.n + 1 %}
+  <!-- —— 肆 · 月月的脑内剪贴簿（私密拼贴） —— -->
+  <section class="scene-scrap">
+    <div class="ghost-num">{{ cn[sec.n - 1] }}</div>
+    <div class="p-mark" style="padding-left: 14px;"><span class="cn">{{ cn[sec.n - 1] }}</span>只给你看的</div>
+    <div class="scrap-title">
+      <div class="tape"></div>
+      <h2>月月的脑内剪贴簿</h2>
+      <div class="aside">for your eyes only ✦ 私藏手记</div>
+    </div>
+
+    {% if topic_cloud %}
+    <div class="cloud-cap">↘ 这一年，你们聊过的那些事</div>
+    <div class="cloud">
+      {% for t in topic_cloud %}<span class="t-{{ t.tone }}" style="font-size: {{ t.size }}px; transform: rotate({{ t.tilt }}deg) translateY({{ t.lift }}px);">{{ t.text }}</span>{% endfor %}
+    </div>
+    {% endif %}
+
+    {% if private.chat.best_fav_moment %}
+    <div class="clip-a">
+      <div class="tape"></div>
+      <div class="q-glyph">“</div>
+      <div class="ck">她最心动的一句话 · {{ private.chat.best_fav_moment.date }}</div>
+      <div class="cq">{{ private.chat.best_fav_moment.message }}</div>
+      {% if private.chat.best_fav_moment.reason %}
+      <div class="os"><b>Moonlark OS</b>{{ private.chat.best_fav_moment.reason }}</div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if private.chat.proactive_samples %}
+    {% set ps = private.chat.proactive_samples[-1] %}
+    <div class="clip-b{% if private.chat.best_fav_moment %} overlap{% endif %}">
+      <div class="pin"></div>
+      <svg class="postmark" width="62" height="40" viewBox="0 0 62 40" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="20" cy="20" r="16" fill="none" stroke="{{ C_BLUE }}" stroke-opacity="0.5" stroke-width="1" />
+        <text x="20" y="23" text-anchor="middle" font-family="Bitstream Charter, serif" font-size="7.5" fill="{{ C_BLUE }}" fill-opacity="0.7">{{ year }}</text>
+        <path d="M34 12 q 7,-4 14,0 t 14,0 M34 20 q 7,-4 14,0 t 14,0 M34 28 q 7,-4 14,0 t 14,0" fill="none" stroke="{{ C_BLUE }}" stroke-opacity="0.4" stroke-width="0.9" />
+      </svg>
+      <div class="ck">她主动敲你的那一刻 · {{ ps.date }}</div>
+      <div class="cq">「{{ ps.content }}」</div>
+      <div class="cf">— 今年，她主动来找了你 {{ chat.proactive_count }} 次</div>
+    </div>
+    {% endif %}
+
+    {% if private.chat.memories %}
+    <div class="notebook">
+      <div class="holes"></div>
+      <div class="nh">Moonlark's little notebook — 她一直记得</div>
+      {% for mem in private.chat.memories[:3] %}
+      <div class="nl"><b>{{ loop.index }}.</b>{{ mem }}</div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if chat.diary_mentions > 0 or chat.blog_mentions > 0 %}
+    <div class="diary-stamp">
+      <svg width="104" height="104" viewBox="0 0 104 104" xmlns="http://www.w3.org/2000/svg">
+        <defs><path id="ringTxt" d="M52,52 m-37,0 a37,37 0 1,1 74,0 a37,37 0 1,1 -74,0" /></defs>
+        <circle cx="52" cy="52" r="48" fill="none" stroke="{{ C_SEAL }}" stroke-width="2.2" opacity="0.85" />
+        <circle cx="52" cy="52" r="44" fill="none" stroke="{{ C_SEAL }}" stroke-width="0.8" opacity="0.7" />
+        <circle cx="52" cy="52" r="27" fill="{{ C_SEAL }}" opacity="0.88" />
+        <text x="52" y="61" text-anchor="middle" font-family="Noto Serif CJK SC, serif" font-weight="700" font-size="26" fill="#FBEDE4">秘</text>
+        <text font-family="Bitstream Charter, serif" font-size="9" letter-spacing="2.4" fill="{{ C_SEAL }}" opacity="0.9"><textPath href="#ringTxt">MOONLARK · SECRET DIARY · {{ year }} ·</textPath></text>
+      </svg>
+      <div class="dt">今年，你被她悄悄写进了<span class="num">{{ chat.diary_mentions }}</span>篇日记{% if chat.blog_mentions > 0 %}，<br />和<span class="num">{{ chat.blog_mentions }}</span>篇博客里{% endif %}。</div>
+    </div>
+    {% endif %}
+  </section>
+  {% elif not is_private and (chat.diary_mentions > 0 or chat.blog_mentions > 0 or chat.best_fav_public_reason or chat.session_event_count > 0 or chat.proactive_count > 0) %}
+  {% set sec.n = sec.n + 1 %}
+  <!-- —— 肆 · 封缄的记忆（群聊公开版） —— -->
+  <section class="scene-sealed">
+    <svg class="env" width="250" height="180" viewBox="0 0 250 180" xmlns="http://www.w3.org/2000/svg">
+      <rect x="4" y="12" width="242" height="160" rx="4" fill="#FFFCF4" stroke="{{ C_PA }}" stroke-opacity="0.35" />
+      <path d="M4 16 L125 104 L246 16" fill="none" stroke="{{ C_PA }}" stroke-opacity="0.45" stroke-width="1.2" />
+      <path d="M4 172 L98 92 M246 172 L152 92" fill="none" stroke="{{ C_PA }}" stroke-opacity="0.25" stroke-width="1" />
+      <circle cx="125" cy="104" r="24" fill="{{ C_SEAL }}" />
+      <circle cx="125" cy="104" r="18" fill="none" stroke="#FBE9DF" stroke-opacity="0.45" stroke-width="1" />
+      <path d="M 128,92 a 12,12 0 1 0 8,19 a 9.5,9.5 0 1 1 -8,-19 Z" fill="#FBE9DF" opacity="0.9" />
+      <rect x="196" y="24" width="38" height="44" fill="none" stroke="{{ C_PA }}" stroke-opacity="0.5" stroke-dasharray="3 2" />
+      <text x="215" y="51" text-anchor="middle" font-family="Bitstream Charter, serif" font-size="10" font-style="italic" fill="{{ C_PA }}">{{ next_year }}</text>
+    </svg>
+    <div class="st">
+      <div class="p-mark"><span class="cn">{{ cn[sec.n - 1] }}</span>封缄的记忆</div>
+      <h2>有些记忆，<br />月月只想说给你一个人听。</h2>
+      {% if chat.best_fav_public_reason %}
+      <div class="sq">她这样评价你：<em>「{{ chat.best_fav_public_reason }}」</em></div>
+      {% endif %}
+      {% if chat.diary_mentions > 0 or chat.blog_mentions > 0 %}
+      <div class="sd">你出现在她的<span class="num">{{ chat.diary_mentions }}</span>篇日记{% if chat.blog_mentions > 0 %}与<span class="num">{{ chat.blog_mentions }}</span>篇博客{% endif %}里。</div>
+      {% endif %}
+      <div class="teaser">私聊 Moonlark 发送 <b>/annual</b>，拆开完整的剪贴簿与亲笔信喵～</div>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if commands.total_calls > 0 or community_cards %}
+  {% set sec.n = sec.n + 1 %}
+  <!-- —— 伍 · 群聊烟火 —— -->
+  <section class="scene-fire">
+    <div class="fire-head">
+      <div class="p-mark"><span class="cn">{{ cn[sec.n - 1] }}</span>人间烟火</div>
+      {% if commands.total_calls > 0 %}
+      <div class="l1">这一年，你唤起月月<span class="num big">{{ "{:,}".format(commands.total_calls) }}</span>次</div>
+      <div class="l2">解锁了 <b>{{ commands.unique_commands }}</b> 种玩法，每一次都在群里炸开一朵小烟花</div>
+      {% else %}
+      <div class="l1" style="font-size: 30px; margin-top: 18px;">群聊里的烟火气</div>
+      {% endif %}
+    </div>
+    {% if fireworks %}
+    {% set fw_colors = {'seal': C_SEAL, 'paper_accent': C_PA} %}
+    <svg class="fireworks" viewBox="0 0 {{ fireworks.width }} {{ fireworks.height }}" width="840" height="{{ (fireworks.height * 840 / fireworks.width) | round(0) | int }}" xmlns="http://www.w3.org/2000/svg">
+      <!-- 屋檐剪影 -->
+      <path d="M0,372 L0,350 L40,350 L58,336 L76,350 L120,350 L120,342 L150,342 L172,326 L194,342 L230,342 L230,356 L300,356 L322,340 L344,356 L420,356 L420,346 L470,346 L490,330 L510,346 L560,346 L560,354 L640,354 L660,338 L680,354 L720,354 L740,342 L760,350 L760,372 Z" fill="{{ C_INK }}" opacity="0.05" />
+      {% for b in fireworks.bursts %}
+        {% set col = fw_colors.get(b.color_key, b.color_key) %}
+        <path d="{{ b.trail }}" fill="none" stroke="{{ col }}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="1 4" stroke-linecap="round" />
+        {% for r in b.rays %}
+          <line x1="{{ r.x1 }}" y1="{{ r.y1 }}" x2="{{ r.x2 }}" y2="{{ r.y2 }}" stroke="{{ col }}" stroke-opacity="0.55" stroke-width="0.9" stroke-linecap="round" />
+          <circle cx="{{ r.x2 }}" cy="{{ r.y2 }}" r="{{ r.dot_r }}" fill="{{ col }}" opacity="0.85" />
+        {% endfor %}
+        {% for s in b.sparks %}<circle cx="{{ s.x }}" cy="{{ s.y }}" r="{{ s.r }}" fill="{{ col }}" opacity="0.45" />{% endfor %}
+        <circle cx="{{ b.cx }}" cy="{{ b.cy }}" r="{{ b.core }}" fill="{{ C_PAPER }}" />
+        <circle cx="{{ b.cx }}" cy="{{ b.cy }}" r="{{ b.core }}" fill="none" stroke="{{ col }}" stroke-opacity="0.35" stroke-width="0.8" />
+        <text x="{{ b.cx }}" y="{{ (b.cy + 1) | round(1) }}" text-anchor="middle" font-family="Bitstream Charter, serif" font-style="italic" font-weight="700" font-size="{{ b.font_size }}" fill="{{ C_INK }}">/{{ b.name }}</text>
+        <text x="{{ b.cx }}" y="{{ (b.cy + b.font_size * 0.95) | round(1) }}" text-anchor="middle" font-family="Noto Serif CJK SC, serif" font-size="10.5" fill="{{ col }}">{{ b.count }} 次</text>
+      {% endfor %}
+    </svg>
+    {% endif %}
+
+    {% if community_cards %}
+    <div class="zine">
+      {% for card in community_cards %}
+      <div class="zi">
+        <svg width="70" height="10" viewBox="0 0 70 10" xmlns="http://www.w3.org/2000/svg"><path d="M1 6 q 6,-6 12,0 t 12,0 t 12,0 t 12,0 t 12,0" fill="none" stroke="{{ C_SEAL }}" stroke-opacity="0.55" stroke-width="1.1" stroke-linecap="round" /></svg>
+        <div class="zt">{{ card.tag }}</div>
+        <div class="zv">{{ card.value }}</div>
+        <div class="zd">{{ card.desc }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% if community_cards | length > 1 %}<div class="zine-pad"></div>{% endif %}
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if luck.days_recorded > 0 or economy.total_sign_count > 0 or economy.trade_active or economy.minigame_success > 0 or economy.turtle_soup_count > 0 or economy.sweet_potato_holds > 0 %}
+  {% set sec.n = sec.n + 1 %}
+  <!-- —— 陆 · 人品山水 —— -->
+  <section class="scene-luck">
+    <div class="ghost-num" style="right: 34px; top: 30px; font-size: 200px;">{{ cn[sec.n - 1] }}</div>
+    <div class="p-mark"><span class="cn">{{ cn[sec.n - 1] }}</span>人品山水 · 日常游历</div>
+    <div class="luck-prose">
+      {% if economy.total_sign_count > 0 %}
+      这一年你签到了<span class="num">{{ economy.total_sign_count }}</span>天{% if economy.sign_streak > 1 %}，当前连签<span class="num seal">{{ economy.sign_streak }}</span>天{% endif %}。<br />
+      {% endif %}
+      {% if luck.days_recorded > 0 %}
+      测了 {{ luck.days_recorded }} 天人品，平均<span class="num">{{ luck.average }}</span>{% if luck.perfect_count > 0 %}，满分<span class="num seal">{{ luck.perfect_count }}</span>次{% endif %}。<br />
+      {% endif %}
+      {% if economy.trade_active %}
+      在股市里浮沉，收益率<span class="num {% if economy.trade_roi >= 0 %}seal{% else %}blue{% endif %}">{% if economy.trade_roi >= 0 %}+{% endif %}{{ economy.trade_roi }}%</span><span class="soft">（{% if economy.trade_profit >= 0 %}+{% endif %}{{ economy.trade_profit }} vi）</span><br />
+      {% endif %}
+      {% if economy.minigame_success > 0 or economy.turtle_soup_count > 0 or economy.sweet_potato_holds > 0 %}
+      <span class="soft">游乐场里：{% if economy.minigame_success > 0 %}小游戏胜利 {{ economy.minigame_success }} 次{% endif %}{% if economy.turtle_soup_count > 0 %} · 海龟汤 {{ economy.turtle_soup_count }} 局{% endif %}{% if economy.sweet_potato_holds > 0 %} · 捂热山芋 {{ economy.sweet_potato_holds }} 次{% endif %}{% if economy.quick_math_max > 0 %} · 速算最高 {{ economy.quick_math_max }}{% endif %}</span><br />
+      {% endif %}
+      <span class="soft">Lv.{{ bond.level }} · 持有 {{ bond.vimcoin }} vi · {{ economy.achievement_count }} 枚成就</span>
+    </div>
+    {% if luck_sparkline %}
+    {% set ls = luck_sparkline %}
+    <svg class="mountains" viewBox="0 0 {{ ls.width }} {{ ls.height }}" width="840" height="{{ (ls.height * 840 / ls.width) | round(0) | int }}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="inkWash" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="{{ C_BLUE }}" stop-opacity="0.34" />
+          <stop offset="65%" stop-color="{{ C_BLUE }}" stop-opacity="0.07" />
+          <stop offset="100%" stop-color="{{ C_INK }}" stop-opacity="0" />
+        </linearGradient>
+        <linearGradient id="backWash" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="{{ C_PA }}" stop-opacity="0.22" />
+          <stop offset="100%" stop-color="{{ C_PA }}" stop-opacity="0" />
+        </linearGradient>
+        <linearGradient id="mistG" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1" />
+          <stop offset="62%" stop-color="#FFFFFF" stop-opacity="0.85" />
+          <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+        </linearGradient>
+        <mask id="mistMask" maskUnits="userSpaceOnUse" x="0" y="0" width="{{ ls.width }}" height="{{ ls.height }}">
+          <rect x="0" y="0" width="{{ ls.width }}" height="{{ ls.height }}" fill="url(#mistG)" />
+        </mask>
+        <radialGradient id="sunG" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="{{ C_SEAL }}" stop-opacity="0.35" />
+          <stop offset="100%" stop-color="{{ C_SEAL }}" stop-opacity="0" />
+        </radialGradient>
+      </defs>
+      <g mask="url(#mistMask)">
+      <path d="{{ ls.back_area }}" fill="url(#backWash)" />
+      <path d="{{ ls.back_line }}" fill="none" stroke="{{ C_PA }}" stroke-opacity="0.3" stroke-width="0.9" />
+      <path d="{{ ls.area_path }}" fill="url(#inkWash)" />
+      <path d="{{ ls.line_path }}" fill="none" stroke="{{ C_INK }}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+      <!-- 欧皇日：山巅朝阳 -->
+      <circle cx="{{ ls.max_pt.x }}" cy="{{ ls.max_pt.y - 26 }}" r="24" fill="url(#sunG)" />
+      <circle cx="{{ ls.max_pt.x }}" cy="{{ ls.max_pt.y - 26 }}" r="8" fill="{{ C_SEAL }}" />
+      <text x="{{ ls.max_pt.x + (12 if ls.max_pt.anchor == 'start' else (-12 if ls.max_pt.anchor == 'end' else 0)) }}" y="{{ ls.max_pt.y - 44 }}" text-anchor="{{ ls.max_pt.anchor }}" font-family="Noto Serif CJK SC, serif" font-size="12" fill="{{ C_SEAL }}">{% if luck.best %}欧皇日 {{ luck.best.date }} · {{ luck.best.value }}{% else %}最高 {{ ls.max_pt.v }}{% endif %}</text>
+      <!-- 非酋日：谷底小月 -->
+      <circle cx="{{ ls.min_pt.x }}" cy="{{ ls.min_pt.y }}" r="4.5" fill="{{ C_PAPER }}" stroke="{{ C_BLUE }}" stroke-width="1.4" />
+      <text x="{{ ls.min_pt.x + (10 if ls.min_pt.anchor == 'start' else (-10 if ls.min_pt.anchor == 'end' else 0)) }}" y="{{ ls.min_pt.y + 22 }}" text-anchor="{{ ls.min_pt.anchor }}" font-family="Noto Serif CJK SC, serif" font-size="12" fill="{{ C_BLUE }}">{% if luck.worst %}非酋日 {{ luck.worst.date }} · {{ luck.worst.value }}{% else %}最低 {{ ls.min_pt.v }}{% endif %}</text>
+    </svg>
+    <div class="luck-cap">fortune landscape — 每一次 /jrrp，都是这座山的一处起伏</div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% set sec.n = sec.n + 1 %}
+  {% if letter and letter.is_full %}
+  <!-- —— 柒 · 月月的亲笔信（私密） —— -->
+  <section class="scene-letter">
+    {% if letter_art %}
+    <div class="letter-photo">
+      <div class="tape blue"></div>
+      <img src="{{ letter_art }}" alt="Moonlark writing" />
+      <div class="cap">台灯下写信的月月 · {{ year }}</div>
+    </div>
+    {% endif %}
+    <div class="letter-head">
+      <div class="p-mark"><span class="cn">{{ cn[sec.n - 1] }}</span>一封信</div>
+      <div class="lk">Correspondence · {{ year_roman }}</div>
+      <h2>月月写给你的<br />{{ year }} 年度亲笔信</h2>
+      <div class="lt">致 {{ bond.nickname }} · {{ bond.fav_level_name }}专属信笺</div>
+    </div>
+    <div class="letter-sheet">
+      <svg class="postmark" width="128" height="62" viewBox="0 0 128 62" xmlns="http://www.w3.org/2000/svg">
+        <path d="M2 18 q 8,-5 16,0 t 16,0 t 16,0 t 16,0 M2 28 q 8,-5 16,0 t 16,0 t 16,0 t 16,0 M2 38 q 8,-5 16,0 t 16,0 t 16,0 t 16,0" fill="none" stroke="{{ C_INK }}" stroke-opacity="0.22" stroke-width="1" />
+        <circle cx="96" cy="30" r="26" fill="none" stroke="{{ C_SEAL }}" stroke-opacity="0.55" stroke-width="1.3" />
+        <circle cx="96" cy="30" r="21" fill="none" stroke="{{ C_SEAL }}" stroke-opacity="0.35" stroke-width="0.7" />
+        <text x="96" y="27" text-anchor="middle" font-family="Bitstream Charter, serif" font-size="8" letter-spacing="1" fill="{{ C_SEAL }}" fill-opacity="0.8">MOONLARK</text>
+        <text x="96" y="39" text-anchor="middle" font-family="Bitstream Charter, serif" font-style="italic" font-size="9" fill="{{ C_SEAL }}" fill-opacity="0.8">{{ year }}.12</text>
+      </svg>
+      <div class="salute">亲爱的 {{ bond.nickname }}：</div>
+      <div class="prose">{{ letter.text }}</div>
+      {% if letter.new_year_wish %}
+      <div class="ps"><b>P.S.</b>{{ next_year }} 年的小约定 —— {{ letter.new_year_wish }}</div>
+      {% endif %}
+      <div class="sign">
+        <div class="s1">永远在月光下等你的<span class="num">Moonlark</span></div>
+        {% if moonlark_avatar %}<div class="sig-avatar"><img src="{{ moonlark_avatar }}" alt="Moonlark" /></div>{% endif %}
+      </div>
+    </div>
+  </section>
+  {% elif letter and not letter.is_full %}
+  <!-- —— 柒 · 月月想对你说（公开赠言） —— -->
+  <section class="pull">
+    {% if letter_art %}<div class="polaroid"><img src="{{ letter_art }}" alt="Moonlark" /></div>{% endif %}
+    <div class="q-glyph">“</div>
+    <div class="p-mark" style="position: relative;"><span class="cn">{{ cn[sec.n - 1] }}</span>月月想对你说</div>
+    <div class="pq">{{ letter.text }}</div>
+    <div class="pf">— Moonlark{% if moonlark_avatar %} <div class="sig-avatar sm"><img src="{{ moonlark_avatar }}" alt="Moonlark" /></div>{% endif %}</div>
+    {% if letter.new_year_wish %}
+    <div class="ps"><b>P.S.</b>{{ next_year }} 年的小约定 —— {{ letter.new_year_wish }}</div>
+    {% endif %}
+    <div class="teaser">完整的亲笔信已封进信封 · 私聊发送 <b>/annual</b> 拆开它</div>
+  </section>
+  {% else %}
+  <!-- —— 柒 · 来年的邀请明信片（素昧平生） —— -->
+  <section class="scene-postcard">
+    <div class="p-mark"><span class="cn">{{ cn[sec.n - 1] }}</span>一张明信片</div>
+    {% if postcard_art %}
+    <div class="pc-front">
+      <img src="{{ postcard_art }}" alt="Moonlark postcard" />
+      <svg class="stamp" width="88" height="104" viewBox="0 0 88 104" xmlns="http://www.w3.org/2000/svg">
+        <rect x="2" y="2" width="84" height="100" fill="#FFFDF7" stroke="#FFFDF7" stroke-width="4" stroke-dasharray="4 3" />
+        <rect x="9" y="9" width="70" height="86" fill="none" stroke="{{ C_PA }}" stroke-width="1" />
+        <path d="M 48,26 a 16,16 0 1 0 12,26 a 12.5,12.5 0 1 1 -12,-26 Z" fill="{{ C_PA }}" />
+        <text x="44" y="80" text-anchor="middle" font-family="Bitstream Charter, serif" font-style="italic" font-weight="700" font-size="15" fill="{{ C_PA }}">{{ next_year }}</text>
+      </svg>
+    </div>
+    {% endif %}
+    <div class="pc-back"{% if not postcard_art %} style="margin-top: 30px;"{% endif %}>
+      <div class="msg">
+        <h3>{{ next_year }}，一起看月亮吧</h3>
+        {{ persona.summary_line }} 等好感度升到「点头之交」，月月就会在窗边的台灯下，为你写一封真正的亲笔信喵～
+      </div>
+      <div class="addr">
+        <div class="al k">To —</div>
+        <div class="al">{{ bond.nickname }}</div>
+        <div class="al k">From —</div>
+        <div class="al">Moonlark · 月光邮局</div>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- —— 尾声 —— -->
+  <footer class="coda">
+    <svg width="760" height="20" viewBox="0 0 760 20" xmlns="http://www.w3.org/2000/svg" style="display: block; margin-bottom: 26px;">
+      <path d="M0 10 C 120 2, 220 18, 360 9 S 600 4, 720 11" fill="none" stroke="{{ C_PA }}" stroke-opacity="0.35" stroke-width="1" />
+      <path d="M 742,2 a 8,8 0 1 0 6,13 a 6.2,6.2 0 1 1 -6,-13 Z" fill="{{ C_PA }}" opacity="0.6" />
+    </svg>
+    <div class="cl">{{ year }} 年，Moonlark 陪伴了<span class="num">{{ global_stats.total_users }}</span>位伙伴，写下<span class="num">{{ global_stats.total_diaries }}</span>篇日记与<span class="num">{{ global_stats.total_blogs }}</span>篇博客。<br />谢谢你，成为其中温柔的一页。</div>
+    <div class="cta">
+      <span class="c1">MOONLARK OBSERVATORY · {{ year_roman }}</span>
+      <span class="c2">发送 <b>/annual</b> 打开属于你的月光备忘录</span>
+    </div>
+  </footer>
+</section>
+</div>
+</body>
+</html>
