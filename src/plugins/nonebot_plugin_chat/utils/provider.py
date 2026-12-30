@@ -31,9 +31,10 @@ ModelProvider = Literal["openai", "gemini"]
 PROVIDER_SETTING_KEY = "model_provider"
 DEFAULT_PROVIDER: ModelProvider = "openai"
 VALID_PROVIDERS: tuple[ModelProvider, ...] = ("openai", "gemini")
-# 距离上次请求超过该时长才认为 provider 前缀缓存过期，进而触发 block 选择
-# （ChatContext.run_sliding_window）。OpenAI 的缓存约 10 分钟过期；Gemini 只有 5 分钟，
-# 缓存过期后历史 block 的命中率明显下降，因此 Gemini 模式下更早做清理。
+# 上下文空闲阈值（秒）。Gemini 的前缀缓存约 5 分钟过期，超过该时长就触发 block 选择
+# （ChatContext.run_sliding_window），把不再相关的历史 block 清掉；OpenAI 路径不再按
+# 空闲时长裁剪上下文（上下文从 reset 起一直保留到下一次重置），这里的 600 秒只继续
+# 作为待定笔记 / 记忆整理的触发阈值使用。
 OPENAI_SLIDING_WINDOW_IDLE_SECONDS = 600
 GEMINI_SLIDING_WINDOW_IDLE_SECONDS = 300
 
@@ -147,8 +148,17 @@ async def get_model_provider(session_id: Optional[str] = None) -> ModelProvider:
     return await get_global_model_provider()
 
 
+def should_run_sliding_window(provider: ModelProvider) -> bool:
+    """当前 Provider 是否仍按空闲时长裁剪上下文
+
+    OpenAI / DeepSeek 路径的上下文从 reset 起一直保留到下一次重置，不再执行滑动窗口；
+    只有 Gemini 的前缀缓存很快过期，仍按 ``run_sliding_window`` 清理旧 block。
+    """
+    return provider == "gemini"
+
+
 async def get_sliding_window_idle_seconds(session_id: Optional[str] = None) -> float:
-    """当前 Provider 对应的 block 选择等待时长（秒）"""
+    """当前 Provider 对应的上下文空闲阈值（秒）"""
     provider = await get_model_provider(session_id)
     if provider == "gemini":
         return GEMINI_SLIDING_WINDOW_IDLE_SECONDS

@@ -12,7 +12,7 @@ from nonebot_plugin_chat.utils.role import get_role
 
 from ..utils.image import request_describe_image
 from ..utils.image_format import decode_image_data_url, image_data_url, normalize_image
-from ..utils.provider import get_model_provider, get_sliding_window_idle_seconds
+from ..utils.provider import get_model_provider, get_sliding_window_idle_seconds, should_run_sliding_window
 from ..utils.timing_stats import timing_stats_manager
 from .context import ChatContext, ContextMessage, MessageCursor, MessageCursorClosed
 
@@ -272,12 +272,14 @@ class MessageQueue:
         if get_role(messages[-1]) == "assistant":
             return FetchStatus.SKIP
 
-        # provider 前缀缓存过期后清理不再相关的历史 block：OpenAI 约 10 分钟，
-        # Gemini 只有 5 分钟（见 utils/provider.py）
+        # 只有 Gemini 仍按空闲时长裁剪上下文（前缀缓存约 5 分钟过期）；OpenAI 路径从
+        # reset 起一直保留同一个上下文，不再做滑动窗口（见 utils/provider.py）
         try:
-            idle_seconds = await get_sliding_window_idle_seconds(self.processor.session.session_id)
-            if await self.context.run_sliding_window(idle_seconds):
-                logger.info("已执行滑动窗口清理")
+            provider = await get_model_provider(self.processor.session.session_id)
+            if should_run_sliding_window(provider):
+                idle_seconds = await get_sliding_window_idle_seconds(self.processor.session.session_id)
+                if await self.context.run_sliding_window(idle_seconds):
+                    logger.info("已执行滑动窗口清理")
         except Exception as e:
             logger.warning(f"滑动窗口清理失败: {e}")
 
