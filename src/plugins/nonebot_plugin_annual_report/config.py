@@ -41,7 +41,7 @@ class Config(BaseModel):
     annual_report_letter_identify: str = DEFAULT_LETTER_IDENTIFY
     # 批量预计算时的最大并发数，避免打满模型网关
     annual_report_precompute_concurrency: int = 3
-    # 可选的 Web 完整版链接模板，例如 "https://moonlark.itcdt.top/annual-report/{year}"
+    # 可选的 Web 完整版链接模板，例如 "https://moonlark.itcdt.top/#/annual-report/{year}"
     annual_report_web_url: str = ""
     # 渲染生成的图片 WebP 质量
     annual_report_webp_quality: int = 88

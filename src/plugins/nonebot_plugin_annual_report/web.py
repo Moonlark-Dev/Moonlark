@@ -17,15 +17,16 @@
 
 """年度报告 Web API（供后续 moonlark-frontend 沉浸式 H5 直接复用，严格使用 LarkUID 鉴权）。"""
 
-from typing import Any, cast
+from typing import Any, Literal, cast
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Query, Response, status
 from nonebot import get_app
 from nonebot_plugin_larkuid.session import get_user_data
 from nonebot_plugin_larkuser.user.base import MoonlarkUser
 
 from .collector import UserNotRegisteredError
 from .matchers import MAX_REPORT_YEAR, MIN_REPORT_YEAR
+from .renderer import render_annual_report_image
 from .service import claim_annual_reward, get_or_generate_report
 
 app = cast("FastAPI", get_app())
@@ -57,6 +58,33 @@ async def get_my_annual_report(
         "claimed_reward": bundle.claimed_reward,
         "generated_at": bundle.generated_at.isoformat(),
     }
+
+
+@app.get("/api/annual-report/{year}/image")
+async def get_my_annual_report_image(
+    year: int,
+    mode: Literal["public", "private", "card"] = Query(default="card"),
+    user_data: MoonlarkUser = get_user_data(),
+) -> Response:
+    if not (MIN_REPORT_YEAR <= year <= MAX_REPORT_YEAR):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid year")
+    if not user_data.is_registered():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="user not registered")
+
+    try:
+        bundle = await get_or_generate_report(user_data.user_id, year)
+    except UserNotRegisteredError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="user not registered") from e
+
+    img_bytes = await render_annual_report_image(bundle, mode)
+    return Response(
+        content=img_bytes,
+        media_type="image/webp",
+        headers={
+            "Content-Disposition": f'inline; filename="moonlark-{year}-{mode}.webp"',
+            "Cache-Control": "private, max-age=300",
+        },
+    )
 
 
 @app.post("/api/annual-report/{year}/claim")
