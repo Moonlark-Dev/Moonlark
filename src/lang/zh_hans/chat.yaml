@@ -131,7 +131,7 @@ command:
       more: 更多
       less: 更少
       standard: 标准
-      off: 关闭
+      'off': 关闭
     current: 当前主动私聊档位：{}（{}）。
     cooldown: 按当前好感度，主动私聊冷却时间：{}。
     cooldown_hours: "{} 小时"
@@ -196,6 +196,7 @@ command:
     enhance: 回复增强
     stream: 流式发送
     gal_mode: 备选回复
+    proactive: 主动私聊
     item: "{}：{}"
     item_md: "- {}：{}"
     footer: 使用 {__prefix__}chat setting <设置项> 查看并修改。
