@@ -87,7 +87,7 @@ def test_format_announcements_supports_both_adapters() -> None:
                 "publish_time": 1700000000,
                 "message": {"text": "周六晚上八点活动", "images": [{"id": "1"}]},
             },
-        ]
+        ],
     )
     assert "入群须知" in raw
     assert "入群请改群名片" in raw
@@ -101,7 +101,7 @@ async def test_fetch_ob11_announcements_falls_back_to_underscore_api() -> None:
 
     bot = _ob11_bot()
     bot.call_api = AsyncMock(
-        side_effect=[RuntimeError("not supported"), [{"notice_id": "n1", "message": {"text": "公告"}}]]
+        side_effect=[RuntimeError("not supported"), [{"notice_id": "n1", "message": {"text": "公告"}}]],
     )
     result = await _fetch_ob11_announcements(bot, "10000")
     assert result == [{"notice_id": "n1", "message": {"text": "公告"}}]
@@ -117,7 +117,7 @@ async def test_fetch_qq_announcements_paginates() -> None:
         side_effect=[
             _qq_response({"announces": [{"content": "第一页"}], "next_cursor": "c2"}),
             _qq_response({"announces": [{"content": "第二页"}], "next_cursor": ""}),
-        ]
+        ],
     )
     result = await _fetch_qq_announcements(bot, "OPENID")
     assert [item["content"] for item in result] == ["第一页", "第二页"]

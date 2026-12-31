@@ -36,10 +36,10 @@ async def load_languages() -> None:
 
 def get_module_name(module: ModuleType | None) -> str | None:
     if module is None:
-        return
+        return None
     if (plugin := get_plugin_by_module_name(module.__name__)) is None:
-        return
-    return plugin.name[15:] if plugin.name.startswith("nonebot_plugin_") else plugin.name
+        return None
+    return plugin.name.removeprefix("nonebot_plugin_")
 
 
 def remove_trailing_blank_lines(text: str) -> str:
@@ -175,7 +175,9 @@ class LangHelper:
         **kwargs,
     ) -> None:
         await matcher.send(
-            await self.text(key, user_id, *args, **kwargs), at_sender=at_sender, reply_message=reply_message
+            await self.text(key, user_id, *args, **kwargs),
+            at_sender=at_sender,
+            reply_message=reply_message,
         )
 
     async def finish(

@@ -62,7 +62,7 @@ async def recovery_db(tmp_path, monkeypatch):
                     health=health,
                     downed_at=downed_at,
                     config="{}",
-                )
+                ),
             )
             if last_seen is not None:
                 session.add(LastSeenRecord(user_id=user_id, session_id="global", last_seen=last_seen))

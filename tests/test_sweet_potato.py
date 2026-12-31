@@ -532,9 +532,11 @@ async def test_apply_settlement_and_rank_data() -> None:
     async with get_session() as session:
         burned = await session.get(UserData, "sp_u1")
         survivor = await session.get(UserData, "sp_u2")
-        assert burned is not None and burned.health == 90
+        assert burned is not None
+        assert burned.health == 90
         assert burned.vimcoin == 5
-        assert survivor is not None and survivor.health == 100
+        assert survivor is not None
+        assert survivor.health == 100
         assert survivor.vimcoin == 7
         stat = await session.get(SweetPotatoStat, "sp_u1")
         assert stat is not None
@@ -546,7 +548,8 @@ async def test_apply_settlement_and_rank_data() -> None:
 
     data = await get_rank_data("sp_u1")
     mine = [item for item in data if item["user_id"] == "sp_u1"]
-    assert mine and mine[0]["data"] == 1
+    assert mine
+    assert mine[0]["data"] == 1
 
 
 # ---------- 指令与本地化 ----------

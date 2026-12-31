@@ -6,12 +6,10 @@ from datetime import date
 from typing import Any, Optional
 
 import httpx
-from nonebot import logger, on_type
+from nonebot import logger
 from nonebot.adapters import Bot, Event
 from nonebot.adapters.qq.bot import Bot as QQBot
-from nonebot.adapters.qq.event import C2CMessageCreateEvent, InteractionCreateEvent
-from nonebot.adapters.qq.message import Message
-from nonebot.exception import FinishedException
+from nonebot.adapters.qq.event import C2CMessageCreateEvent
 from nonebot.matcher import Matcher
 from nonebot_plugin_alconna import Alconna, Args, Subcommand, UniMessage, on_alconna
 from nonebot_plugin_bag.models import Bag
@@ -99,18 +97,17 @@ async def get_auto_sign_ticket_count(user_id: str) -> int:
 
 async def _get_luck(user_id: str) -> str:
     value = await get_luck_value(user_id)
-    if 80 < value:
+    if value > 80:
         return "a"
-    elif 60 < value <= 80:
+    if 60 < value <= 80:
         return "b"
-    elif 40 < value <= 60:
+    if 40 < value <= 60:
         return "c"
-    elif 20 < value <= 40:
+    if 20 < value <= 40:
         return "d"
-    elif 0 < value <= 20:
+    if 0 < value <= 20:
         return "e"
-    else:
-        return "f"
+    return "f"
 
 
 async def _get_sign_data(session: AsyncSession, user_id: str) -> SignData:

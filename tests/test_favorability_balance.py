@@ -23,8 +23,8 @@ def test_chat_judge_daily_cap_matches_one_daily_interaction() -> None:
     )
 
     # 每档 ±0.1 展示值、每日最多 ±1.0 展示值（与一次签到相当）
-    assert FAV_JUDGE_STEP * 1000 == pytest.approx(0.1)
-    assert FAV_JUDGE_DAILY_LIMIT * 1000 == pytest.approx(1.0)
+    assert pytest.approx(0.1) == FAV_JUDGE_STEP * 1000
+    assert pytest.approx(1.0) == FAV_JUDGE_DAILY_LIMIT * 1000
 
     now = datetime.now()
     decision = decide_favor_change(2, 1.0, FavorJudgeState(), now)

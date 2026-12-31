@@ -150,13 +150,13 @@ async def get_favor_judge_state(
     window_start = now - timedelta(days=FAV_JUDGE_DUPLICATE_WINDOW_DAYS)
     async with get_session() as session:
         last_judge_time = await session.scalar(
-            select(func.max(FavorJudgeRecord.created_at)).where(FavorJudgeRecord.user_id == user_id)
+            select(func.max(FavorJudgeRecord.created_at)).where(FavorJudgeRecord.user_id == user_id),
         )
         daily_score = await session.scalar(
             select(func.coalesce(func.sum(FavorJudgeRecord.delta), 0.0)).where(
                 FavorJudgeRecord.user_id == user_id,
                 FavorJudgeRecord.created_at >= day_start,
-            )
+            ),
         )
         similar_count = 0
         if message_fingerprint:
@@ -169,7 +169,7 @@ async def get_favor_judge_state(
                         FavorJudgeRecord.message_key != "",
                     )
                     .order_by(FavorJudgeRecord.created_at.desc())
-                    .limit(FAV_JUDGE_DUPLICATE_SCAN_LIMIT)
+                    .limit(FAV_JUDGE_DUPLICATE_SCAN_LIMIT),
                 )
             ).all()
             similar_count = count_matching_fingerprints(fingerprints, message_fingerprint)
@@ -206,6 +206,6 @@ async def record_favor_change(
                 confidence=confidence,
                 reason=reason,
                 created_at=now or datetime.now(),
-            )
+            ),
         )
         await session.commit()

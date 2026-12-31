@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional
-from nonebot import on_message, logger
+from nonebot import on_message
 from nonebot.adapters import Bot, Event
 from nonebot_plugin_alconna import Alconna, Args, on_alconna, Match, At
 from nonebot_plugin_larkuser.utils.nickname import get_nickname
@@ -23,7 +23,7 @@ async def update_last_seen(user_id: str, session_id: str) -> None:
     async with get_session() as session:
         # 查询是否已存在记录
         result = await session.execute(
-            select(LastSeenRecord).where(LastSeenRecord.user_id == user_id, LastSeenRecord.session_id == session_id)
+            select(LastSeenRecord).where(LastSeenRecord.user_id == user_id, LastSeenRecord.session_id == session_id),
         )
         record = result.scalar_one_or_none()
 
@@ -93,10 +93,9 @@ async def format_time_diff(last_seen: datetime, user_id: str) -> str:
 
     if days > 0:
         return await lang.text("time.days", user_id, days, hours, minutes)
-    elif hours > 0:
+    if hours > 0:
         return await lang.text("time.hours", user_id, hours, minutes)
-    else:
-        return await lang.text("time.minutes", user_id, minutes)
+    return await lang.text("time.minutes", user_id, minutes)
 
 
 async def get_last_seen_info(user_id: str, target_user_id: str, session_id: str, label_key: str) -> Optional[dict]:
@@ -114,9 +113,6 @@ async def get_last_seen_info(user_id: str, target_user_id: str, session_id: str,
         "time_diff": await lang.text("item.time_diff", user_id, time_diff),
         "time_point": await lang.text("item.time_point", user_id, formatted_time),
     }
-
-
-from nonebot_plugin_larkuser.utils.user import get_user
 
 
 @lastseen.handle()
