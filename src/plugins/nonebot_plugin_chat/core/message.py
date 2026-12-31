@@ -21,9 +21,23 @@ if TYPE_CHECKING:
 
 # 判定「需要回复但没发消息」时，最多提示模型补发的次数
 MAX_REPLY_REMINDERS = 2
+# 缓存心跳请求追加的 user 消息：只用于刷新同一上下文的前缀缓存，不写入 context
+CACHE_HEARTBEAT_PROMPT = "（缓存心跳：本次请求仅用于保持上下文前缀缓存有效，不需要回复，也不要调用任何工具。）"
 # 记忆整理轮次中唯一可执行的工具：请求里仍携带完整工具定义（保持前缀缓存命中），
 # 非笔记工具在调用时返回拒绝结果而不是从工具列表里删除。
 MEMORY_ROUND_ALLOWED_TOOLS = frozenset({"push_note", "remove_note", "apply_pending_note"})
+
+
+def memory_round_trace_id(provider: str, thread_id: str) -> str:
+    """记忆整理轮次的 trace id
+
+    2026-12-31 AxonHub 实测显示 OpenCode Go 会把 trace id 写成 ``X-Opencode-Session`` 并
+    据此区分缓存：OpenAI 的记忆整理必须复用正常 Chat 的 thread id 才能命中同一份前缀
+    缓存；Gemini 保持原来的 ``:memory`` 行为不变。
+    """
+    if provider == "gemini":
+        return f"{thread_id}:memory"
+    return thread_id
 
 
 def restrict_memory_round_functions(functions: list[AsyncFunction]) -> list[AsyncFunction]:
@@ -63,6 +77,9 @@ class MessageQueue:
         # OpenAI / Gemini 两个插件的 fetcher 接口一致，按全局 Provider 选择
         self.fetcher: Optional[Any] = None
         self.fetcher_lock = asyncio.Lock()
+        # 后台缓存心跳 / 记忆整理正在持有 fetcher_lock 时为 True：期间到来的正常消息
+        # 需要等待它结束再回复，不能被 fetch_reply 的「忙则跳过」静默吞掉。
+        self.background_fetch_active = False
         self.continuous_response = False
         self.fetcher_task = None
         self.last_thought: Optional[str] = None
@@ -138,6 +155,9 @@ class MessageQueue:
         触发相关状态（triggered_reply、accumulated_text_length、Token 桶、连续回复
         计数、mood / 好感度判定等）。非笔记工具在调用时被拒绝，但工具定义保持不变。
 
+        OpenAI 路径复用正常 Chat 的 trace id（``X-Opencode-Session``），因此这一轮会
+        刷新正常请求的同一份前缀缓存；Gemini 仍使用 ``:memory`` 后缀，行为不变。
+
         Returns:
             请求是否正常结束（失败时不清理待定笔记，等待下一次触发再试）
         """
@@ -146,6 +166,7 @@ class MessageQueue:
             messages.append(generate_message(event_text, "user"))
             functions = restrict_memory_round_functions(await self.processor.tool_manager.select_tools("group"))
             provider = await get_model_provider(self.processor.session.session_id)
+            self.background_fetch_active = provider != "gemini"
             try:
                 if provider == "gemini":
                     from nonebot_plugin_gemini.utils.chat import MessageFetcher as GeminiMessageFetcher
@@ -165,14 +186,52 @@ class MessageQueue:
                         functions=functions,
                         reasoning_effort="medium",
                     )
-                fetcher.session.set_custom_trace_id(f"{self.context.thread_id}:memory")
+                fetcher.session.set_custom_trace_id(memory_round_trace_id(provider, self.context.thread_id))
                 async for _ in fetcher.fetch_message_stream():
                     pass
             except Exception as e:
                 logger.exception(f"[PendingNotes] 会话 {self.processor.session.session_id} 记忆整理请求失败: {e}")
                 return False
-        # 这一轮同样是一次发往 provider 的请求，刷新前缀缓存的有效时间，
-        # 避免下一次真正回复时因为「距上次请求太久」而提前做滑动窗口清理。
+            finally:
+                self.background_fetch_active = False
+        # 这一轮同样是一次发往 provider 的请求，刷新前缀缓存的有效时间。
+        self.context.record_request_time()
+        return True
+
+    async def run_cache_heartbeat(self) -> bool:
+        """发送一次只用于刷新当前上下文前缀缓存的 OpenAI 心跳请求
+
+        请求携带与正常 Chat 相同的 messages / tools / trace id（``X-Opencode-Session``），
+        只额外追加一条说明无需回复的 user 消息，并设置 ``tool_choice="none"`` 与很小
+        的输出上限；结果不写回 chat context，也不触发任何回复状态。仅 OpenAI 路径使用。
+        """
+        provider = await get_model_provider(self.processor.session.session_id)
+        if provider == "gemini":
+            return False
+        async with self.fetcher_lock:
+            self.background_fetch_active = True
+            try:
+                messages = await self.context.build_openai_messages()
+                messages.append(generate_message(CACHE_HEARTBEAT_PROMPT, "user"))
+                functions = restrict_memory_round_functions(await self.processor.tool_manager.select_tools("group"))
+                fetcher = await MessageFetcher.create(
+                    messages,
+                    False,
+                    identify="Chat",
+                    functions=functions,
+                    reasoning_effort="medium",
+                    tool_choice="none",
+                    max_tokens=8,
+                )
+                fetcher.session.set_custom_trace_id(self.context.thread_id)
+                logger.info(f"[Heartbeat] 会话 {self.processor.session.session_id} 发送缓存心跳")
+                async for _ in fetcher.fetch_message_stream():
+                    pass
+            except Exception as e:
+                logger.warning(f"[Heartbeat] 会话 {self.processor.session.session_id} 缓存心跳请求失败: {e}")
+                return False
+            finally:
+                self.background_fetch_active = False
         self.context.record_request_time()
         return True
 
@@ -196,12 +255,12 @@ class MessageQueue:
 
     async def fetch_reply(self, wait_if_busy: bool = False, important: bool = False) -> None:
         if self.fetcher_lock.locked():
-            if not wait_if_busy:
+            if not wait_if_busy and not self.background_fetch_active:
                 return
-            # @ 插话等重要回复不能被正在进行的请求静默吞掉：等它结束再补发。
-            # 若上一个请求已经把插话回复过（最后一条消息不再是用户），
-            # _fetch_reply 开头的检查会自行跳过，不会重复回复。
-            logger.info("上一个回复请求尚未结束，等待其结束后再处理本次插话")
+            # @ 插话等重要回复、以及后台缓存心跳期间到来的消息都不能被静默吞掉：
+            # 等当前请求结束再处理。若上一个请求已经把插话回复过（最后一条消息不再
+            # 是用户），_fetch_reply 开头的检查会自行跳过，不会重复回复。
+            logger.info("上一个请求尚未结束，等待其结束后再处理本次消息")
         session_id = self.processor.session.session_id
         timing_stats_manager.record_fetch_start(session_id)
 

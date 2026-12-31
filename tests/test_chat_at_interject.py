@@ -52,6 +52,28 @@ async def test_fetch_reply_drops_when_busy_without_wait() -> None:
     assert queue.fetcher_task is None
 
 
+async def test_fetch_reply_waits_for_background_heartbeat() -> None:
+    """后台缓存心跳 / 记忆整理占着 fetcher_lock 时，普通消息也要等它结束再回复"""
+    from nonebot_plugin_chat.enums import FetchStatus
+
+    queue = _make_queue()
+    queue.background_fetch_active = True
+    fetch_mock = AsyncMock(return_value=FetchStatus.SUCCESS)
+    await queue.fetcher_lock.acquire()
+    release_task = asyncio.create_task(_release_lock_later(queue.fetcher_lock))
+    try:
+        with patch.object(type(queue), "_fetch_reply", fetch_mock):
+            await asyncio.wait_for(queue.fetch_reply(), 5)
+    finally:
+        if not release_task.done():
+            release_task.cancel()
+            await asyncio.wait([release_task], timeout=1)
+        if queue.fetcher_lock.locked():
+            queue.fetcher_lock.release()
+        queue.background_fetch_active = False
+    fetch_mock.assert_awaited_once()
+
+
 async def test_fetch_reply_waits_for_running_request_when_important() -> None:
     """important 回复（@ 插话）在请求进行中应等待其结束后补发，而不是被吞掉"""
     from nonebot_plugin_chat.enums import FetchStatus

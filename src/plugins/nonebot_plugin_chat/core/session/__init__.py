@@ -137,6 +137,9 @@ async def reset_session(session_id: str, *, forget_events: bool = False) -> bool
     pending_note_task = getattr(session.processor, "_pending_note_cycle_task_handle", None)
     if pending_note_task:
         pending_note_task.cancel()
+    heartbeat_task = getattr(session.processor, "_heartbeat_task_handle", None)
+    if heartbeat_task:
+        heartbeat_task.cancel()
 
     if forget_events:
         # 必须在生成新上下文之前推进游标：_initialize_context 会用事件摘要生成元数据。
@@ -177,19 +180,26 @@ async def create_private_session(session_key: str, target: Target, bot: Bot) -> 
     return cast(PrivateSession, groups[session_key])
 
 
-@scheduler.scheduled_job("interval", seconds=15, id="pending_note_trigger")
-async def _check_pending_notes() -> None:
-    """定期检查是否该为会话生成待定笔记并触发记忆整理轮次
+@scheduler.scheduled_job("interval", seconds=15, id="chat_idle_tasks")
+async def _check_idle_tasks() -> None:
+    """定期检查两类空闲任务
 
-    触发条件（见 ``MessageProcessor.is_pending_note_due``）：累计了足够多的新消息，
-    且会话空闲时间达到 provider 滑动窗口触发时间的 90%。每 15 秒检查一次，以便在
-    前缀缓存过期前的 10% 窗口内及时触发。
+    - Gemini：累计足够消息且空闲达到滑动窗口触发时间的 90% 时生成待定笔记并整理
+      记忆（``maybe_start_pending_note_cycle``）；
+    - OpenAI：在缓存即将过期前发送 heartbeat，必要时把记忆整理合并进去，连续多次
+      无新消息后停止（``maybe_start_cache_heartbeat``）。
+
+    每 15 秒检查一次，确保能落在 20 分钟的 heartbeat 间隔内。
     """
     for session in list(groups.values()):
         try:
             await session.processor.maybe_start_pending_note_cycle()
         except Exception as e:
             logger.warning(f"[PendingNotes] 检查会话 {session.session_id} 触发条件失败: {e}")
+        try:
+            await session.processor.maybe_start_cache_heartbeat()
+        except Exception as e:
+            logger.warning(f"[Heartbeat] 检查会话 {session.session_id} 触发条件失败: {e}")
 
 
 @scheduler.scheduled_job("cron", minute="*", id="trigger_group")

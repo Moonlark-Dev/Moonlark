@@ -574,13 +574,21 @@ def test_should_run_sliding_window(value: str, expected: bool) -> None:
     assert provider.should_run_sliding_window(value) is expected  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize(("value", "expected"), [("gemini", 300), ("openai", 600)])
+@pytest.mark.parametrize(("value", "expected"), [("gemini", False), ("openai", True)])
+def test_uses_cache_heartbeat(value: str, expected: bool) -> None:
+    """只有 OpenAI 路径使用缓存 heartbeat"""
+    from nonebot_plugin_chat.utils import provider
+
+    assert provider.uses_cache_heartbeat(value) is expected  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("value", "expected"), [("gemini", 300), ("openai", None)])
 async def test_sliding_window_idle_seconds(
     monkeypatch: pytest.MonkeyPatch,
     value: str,
-    expected: int,
+    expected: int | None,
 ) -> None:
-    """Gemini 模式下 block 选择（滑动窗口）的等待时长缩短到 5 分钟"""
+    """Gemini 仍按 5 分钟空闲阈值滑动窗口，OpenAI 不使用滑动窗口"""
     from nonebot_plugin_chat.utils import provider
 
     seen: list[str | None] = []

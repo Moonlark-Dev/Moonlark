@@ -13,9 +13,11 @@ Chat 的主模型可以在 OpenAI 与 Gemini 两套 SDK 之间切换，Provider 
 ``MessageQueue`` 的会话请求）；Ask AI、Decision 判定、笔记整理、Image Describe 等其它
 调用仍使用各自插件配置的模型。
 
-除主模型外，Gemini 模式下还有两处行为随之变化（见 ``core/message.py`` 与
-``core/processor.py``）：provider 缓存过期后触发 block 选择的时间缩短到 5 分钟，
-System Prompt 同时声明内嵌图片与「图片被拦截后替换为文字描述」两种图片格式。
+除主模型外，两套 Provider 的缓存策略也不同（见 ``core/message.py`` 与
+``core/processor.py``）：OpenAI / OpenCode Go 路径由 cache heartbeat 维持上下文前缀
+缓存（预期 TTL 60 分钟，每 20 分钟心跳一次，必要时合并记忆整理，连续无新消息后
+停止）；Gemini 仍按 5 分钟空闲阈值做 block 选择（滑动窗口），System Prompt 同时声明
+内嵌图片与「图片被拦截后替换为文字描述」两种图片格式。
 """
 
 from typing import Literal, Optional
@@ -31,12 +33,18 @@ ModelProvider = Literal["openai", "gemini"]
 PROVIDER_SETTING_KEY = "model_provider"
 DEFAULT_PROVIDER: ModelProvider = "openai"
 VALID_PROVIDERS: tuple[ModelProvider, ...] = ("openai", "gemini")
-# 上下文空闲阈值（秒）。Gemini 的前缀缓存约 5 分钟过期，超过该时长就触发 block 选择
-# （ChatContext.run_sliding_window），把不再相关的历史 block 清掉；OpenAI 路径不再按
-# 空闲时长裁剪上下文（上下文从 reset 起一直保留到下一次重置），这里的 600 秒只继续
-# 作为待定笔记 / 记忆整理的触发阈值使用。
-OPENAI_SLIDING_WINDOW_IDLE_SECONDS = 600
+# Gemini 的前缀缓存约 5 分钟过期，超过该时长就触发 block 选择
+# （ChatContext.run_sliding_window），把不再相关的历史 block 清掉。
 GEMINI_SLIDING_WINDOW_IDLE_SECONDS = 300
+# OpenAI / OpenCode Go（deepseek-v4.1-flash）的期望缓存 TTL 与 heartbeat 参数。
+# 2026-12-30/31 在 AxonHub 实测：同一 X-Opencode-Session 的前缀在 45~68 分钟空闲后
+# 仍有多次高命中，113 分钟以上均未命中；12~56 分钟偶发未命中（网关副本/驱逐波动）。
+# 取 60 分钟作为预期 TTL，每 20 分钟发一次心跳，连续 3 次无新消息后停止；记忆整理
+# 最多每 3 次 heartbeat 合并一次（不是每次 heartbeat 都要求整理）。
+OPENAI_CACHE_TTL_SECONDS = 3600
+OPENAI_HEARTBEAT_INTERVAL_SECONDS = 1200
+OPENAI_HEARTBEAT_MAX_SILENT_COUNT = 3
+OPENAI_HEARTBEAT_MEMORY_EVERY = 3
 
 
 def normalize_provider(value: str) -> Optional[ModelProvider]:
@@ -151,15 +159,21 @@ async def get_model_provider(session_id: Optional[str] = None) -> ModelProvider:
 def should_run_sliding_window(provider: ModelProvider) -> bool:
     """当前 Provider 是否仍按空闲时长裁剪上下文
 
-    OpenAI / DeepSeek 路径的上下文从 reset 起一直保留到下一次重置，不再执行滑动窗口；
-    只有 Gemini 的前缀缓存很快过期，仍按 ``run_sliding_window`` 清理旧 block。
+    OpenAI / DeepSeek 路径的上下文从 reset 起一直保留到下一次重置，正常情况下不再
+    执行滑动窗口；只有 Gemini 的前缀缓存很快过期，仍按 ``run_sliding_window`` 清理
+    旧 block。
     """
     return provider == "gemini"
 
 
-async def get_sliding_window_idle_seconds(session_id: Optional[str] = None) -> float:
-    """当前 Provider 对应的上下文空闲阈值（秒）"""
+def uses_cache_heartbeat(provider: ModelProvider) -> bool:
+    """当前 Provider 是否使用按 TTL 触发的缓存 heartbeat 维持前缀缓存（仅 OpenAI 路径）"""
+    return provider == "openai"
+
+
+async def get_sliding_window_idle_seconds(session_id: Optional[str] = None) -> Optional[float]:
+    """当前 Provider 对应的滑动窗口空闲阈值（秒）；OpenAI 不使用滑动窗口时返回 None"""
     provider = await get_model_provider(session_id)
     if provider == "gemini":
         return GEMINI_SLIDING_WINDOW_IDLE_SECONDS
-    return OPENAI_SLIDING_WINDOW_IDLE_SECONDS
+    return None
