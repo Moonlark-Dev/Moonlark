@@ -101,3 +101,32 @@ def test_advance_decision_cursor() -> None:
     advanced = collector.get_decision_cursor()
     assert advanced is not None
     assert advanced != moment
+
+
+async def test_events_summary_since_excludes_given_sessions() -> None:
+    ec = importlib.import_module("nonebot_plugin_chat.core.ego.event_collector")
+
+    rows = [_event(1, ["话题A"], ["事件A"])]
+    collector, ctx = _make_collector_with_rows(rows)
+    cursor = datetime(2026, 9, 16, 12, 0, 0)
+
+    with patch.object(ec, "get_session", return_value=ctx["session_cm"]):
+        await collector.get_events_summary_since(cursor, exclude_session_ids={"qq_not_candidate"})
+
+    stmt = ctx["captured"]["stmt"]
+    assert "session_id NOT IN" in str(stmt)
+    assert ["qq_not_candidate"] in stmt.compile().params.values()
+
+
+async def test_events_summary_since_excludes_given_sessions_without_cursor() -> None:
+    ec = importlib.import_module("nonebot_plugin_chat.core.ego.event_collector")
+
+    rows = [_event(1, ["话题A"], ["事件A"])]
+    collector, ctx = _make_collector_with_rows(rows)
+
+    with patch.object(ec, "get_session", return_value=ctx["session_cm"]):
+        await collector.get_events_summary_since(None, exclude_session_ids={"qq_not_candidate"})
+
+    stmt = ctx["captured"]["stmt"]
+    assert "session_id NOT IN" in str(stmt)
+    assert ["qq_not_candidate"] in stmt.compile().params.values()
