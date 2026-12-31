@@ -97,7 +97,7 @@ async def test_get_candidates_filters_ineligible() -> None:
         patch("nonebot_plugin_larkuser.utils.user.get_user", side_effect=fake_get_user),
     ):
         controller = ctrl.ProactiveChatController(moonlark_main=None)  # type: ignore[arg-type]
-        candidates, skipped = await controller._get_candidates()  # noqa: SLF001
+        candidates, skipped = await controller._get_candidates()  # ruff: ignore[private-member-access]
 
     expected_ids = {c[0] for c in cases if c[6]}
     assert set(candidates) == expected_ids
@@ -157,7 +157,7 @@ async def test_get_candidates_respects_proactive_tier() -> None:
         patch("nonebot_plugin_larkuser.utils.user.get_user", side_effect=fake_get_user),
     ):
         controller = ctrl.ProactiveChatController(moonlark_main=None)  # type: ignore[arg-type]
-        candidates, skipped = await controller._get_candidates()  # noqa: SLF001
+        candidates, skipped = await controller._get_candidates()  # ruff: ignore[private-member-access]
 
     assert set(candidates) == {c[0] for c in cases if c[4]}
     assert skipped == {"favorability": 0, "cooldown": 1, "user_active": 0, "unreplied": 0, "off": 1}
@@ -252,7 +252,7 @@ async def _collect_candidates(
         patch("nonebot_plugin_larkuser.utils.user.get_user", side_effect=lambda user_id: users[user_id]),
     ):
         controller = ctrl.ProactiveChatController(moonlark_main=None)  # type: ignore[arg-type]
-        candidates, _skipped = await controller._get_candidates()  # noqa: SLF001
+        candidates, _skipped = await controller._get_candidates()  # ruff: ignore[private-member-access]
     return candidates, controller
 
 
@@ -319,9 +319,10 @@ async def test_send_proactive_prefers_session_with_available_bot() -> None:
         patch("nonebot_plugin_chat.core.proactive_chat.send_proactive_private_message", new=sent),
     ):
         controller = ctrl.ProactiveChatController(moonlark_main=None)  # type: ignore[arg-type]
-        candidates, _skipped = await controller._get_candidates()  # noqa: SLF001
+        candidates, _skipped = await controller._get_candidates()  # ruff: ignore[private-member-access]
         result = await controller._send_proactive(
-            ctrl.ProactiveDecision(target_nickname="小明", topic="你好"), candidates
+            ctrl.ProactiveDecision(target_nickname="小明", topic="你好"),
+            candidates,
         )  # noqa: SLF001
 
     # bot 不可用的同名记录在候选筛选阶段就已被剔除
@@ -345,7 +346,7 @@ async def test_send_proactive_reports_when_no_bot_available() -> None:
         patch.object(ctrl, "get_available_bot_ids", AsyncMock(return_value=set())),
         patch("nonebot_plugin_chat.core.proactive_chat.send_proactive_private_message", new=sent),
     ):
-        result = await controller._send_proactive(decision, candidates)  # noqa: SLF001
+        result = await controller._send_proactive(decision, candidates)  # ruff: ignore[private-member-access]
 
     assert result == "小明 没有可用的 bot 在线"
     sent.assert_not_awaited()
@@ -366,7 +367,7 @@ async def test_get_recent_sends_formats_history() -> None:
 
     with patch.object(ctrl, "get_session", return_value=session_cm):
         controller = ctrl.ProactiveChatController(moonlark_main=None)  # type: ignore[arg-type]
-        text = await controller._get_recent_sends()  # noqa: SLF001
+        text = await controller._get_recent_sends()  # ruff: ignore[private-member-access]
 
     # 展示时恢复为时间正序，昵称为空时回退到 user_id
     assert text.splitlines() == [
@@ -385,7 +386,7 @@ async def test_get_recent_sends_empty() -> None:
 
     with patch.object(ctrl, "get_session", return_value=session_cm):
         controller = ctrl.ProactiveChatController(moonlark_main=None)  # type: ignore[arg-type]
-        text = await controller._get_recent_sends()  # noqa: SLF001
+        text = await controller._get_recent_sends()  # ruff: ignore[private-member-access]
 
     assert text == "暂无主动私聊发送记录。"
 
@@ -415,7 +416,7 @@ async def test_send_proactive_rejects_user_outside_candidates() -> None:
         patch.object(ctrl, "get_session", return_value=_fake_session_cm(None)),
         patch("nonebot_plugin_chat.core.proactive_chat.send_proactive_private_message", send_mock),
     ):
-        result = await controller._send_proactive(decision, candidates)  # noqa: SLF001
+        result = await controller._send_proactive(decision, candidates)  # ruff: ignore[private-member-access]
 
     assert "未找到用户" in result
     send_mock.assert_not_awaited()
@@ -440,7 +441,7 @@ async def test_send_proactive_skips_recently_active_user() -> None:
         patch.object(ctrl.config, "proactive_chat_user_active_cooldown_hours", 12.0),
         patch("nonebot_plugin_chat.core.proactive_chat.send_proactive_private_message", send_mock),
     ):
-        result = await controller._send_proactive(decision, candidates)  # noqa: SLF001
+        result = await controller._send_proactive(decision, candidates)  # ruff: ignore[private-member-access]
 
     assert "刚刚私聊过" in result
     send_mock.assert_not_awaited()
@@ -471,7 +472,7 @@ async def test_send_proactive_sends_and_increments_unreplied() -> None:
         patch("nonebot_plugin_chat.core.proactive_chat.send_proactive_private_message", send_mock),
         patch("nonebot.get_bot", return_value="bot-instance"),
     ):
-        result = await controller._send_proactive(decision, candidates)  # noqa: SLF001
+        result = await controller._send_proactive(decision, candidates)  # ruff: ignore[private-member-access]
 
     assert result == "已向 小明 发送主动私聊"
     send_mock.assert_awaited_once_with("bot-instance", "u1", "在吗")

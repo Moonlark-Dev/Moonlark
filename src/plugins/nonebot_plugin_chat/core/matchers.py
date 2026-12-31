@@ -116,7 +116,13 @@ async def _(
     nickname = await get_nickname(user_id, bot, event)
     platform_user_id = event.get_user_id()
     await session.handle_message(
-        message, user_id, event, state, nickname, event.is_tome(), platform_user_id=platform_user_id
+        message,
+        user_id,
+        event,
+        state,
+        nickname,
+        event.is_tome(),
+        platform_user_id=platform_user_id,
     )
 
 
@@ -236,7 +242,11 @@ async def _(event: NoticeEvent, bot: OB11Bot, platform_id: str = get_group_id())
     message_sender_name = raw_msg_data.get("sender", {}).get("nickname", "")
     logger.debug(f"emoji like: {emoji_id} {message} {operator_nickname}")
     await session.processor.handle_reaction(
-        message, operator_nickname, emoji_id, message_sender_is_bot, message_sender_name
+        message,
+        operator_nickname,
+        emoji_id,
+        message_sender_is_bot,
+        message_sender_name,
     )
 
 

@@ -31,10 +31,10 @@ async def db(monkeypatch):
     """把缓存模块的数据库会话替换为临时内存数据库"""
     from nonebot_plugin_qq_group import cache, fallback
     from nonebot_plugin_qq_group.models import QQGroupInfo
-    from nonebot_plugin_last_seen.models import LastSeenRecord  # noqa: F401  确保建表
-    from nonebot_plugin_message_summary.models import GroupMessage  # noqa: F401  确保建表
-    from nonebot_plugin_larkuser.models import GuestUser, UserData  # noqa: F401  确保建表
-    from nonebot_plugin_larkutils.models import MainAccountMapping  # noqa: F401  确保建表
+    from nonebot_plugin_last_seen.models import LastSeenRecord  # ruff: ignore[unused-import]  确保建表
+    from nonebot_plugin_message_summary.models import GroupMessage  # ruff: ignore[unused-import]  确保建表
+    from nonebot_plugin_larkuser.models import GuestUser, UserData  # ruff: ignore[unused-import]  确保建表
+    from nonebot_plugin_larkutils.models import MainAccountMapping  # ruff: ignore[unused-import]  确保建表
 
     engine = create_async_engine("sqlite+aiosqlite://", echo=False)
     async with engine.begin() as conn:
@@ -153,7 +153,7 @@ async def test_fetch_group_members_from_last_seen(db) -> None:
     async with db() as session:
         # 未绑定用户：lastseen 按平台 ID（openid）记录，近期消息带发送者昵称
         session.add(
-            LastSeenRecord(user_id="openid-1", session_id="qq_group-openid", last_seen=now - timedelta(minutes=1))
+            LastSeenRecord(user_id="openid-1", session_id="qq_group-openid", last_seen=now - timedelta(minutes=1)),
         )
         session.add(
             GroupMessage(
@@ -167,7 +167,7 @@ async def test_fetch_group_members_from_last_seen(db) -> None:
         # 已绑定主账号：新记录按平台 ID 写入（openid-2），旧的主账号记录按主账号汇总去重
         session.add(MainAccountMapping(user_id="openid-2", main_account="10001"))
         session.add(
-            LastSeenRecord(user_id="openid-2", session_id="qq_group-openid", last_seen=now - timedelta(minutes=2))
+            LastSeenRecord(user_id="openid-2", session_id="qq_group-openid", last_seen=now - timedelta(minutes=2)),
         )
         session.add(LastSeenRecord(user_id="10001", session_id="qq_group-openid", last_seen=now - timedelta(minutes=3)))
         session.add(
@@ -187,7 +187,7 @@ async def test_fetch_group_members_from_last_seen(db) -> None:
         # 新记录直接是平台 ID（openid），昵称取主账号的 Moonlark 昵称
         session.add(MainAccountMapping(user_id="openid-5", main_account="10005"))
         session.add(
-            LastSeenRecord(user_id="openid-5", session_id="qq_group-openid", last_seen=now - timedelta(minutes=5))
+            LastSeenRecord(user_id="openid-5", session_id="qq_group-openid", last_seen=now - timedelta(minutes=5)),
         )
         session.add(UserData(user_id="10005", nickname="戊", register_time=now, config="{}"))
         # 兼容不带 qq_ 前缀的历史 session_id；昵称取 GuestUser
@@ -340,7 +340,7 @@ async def test_refresh_group_members_derives_from_last_seen(db) -> None:
         # 旧的主账号记录会与新平台 ID 记录按主账号汇总成一个成员
         session.add(LastSeenRecord(user_id="10001", session_id="qq_group-openid", last_seen=now - timedelta(days=3)))
         session.add(
-            LastSeenRecord(user_id="openid-old", session_id="qq_group-openid", last_seen=now - timedelta(days=20))
+            LastSeenRecord(user_id="openid-old", session_id="qq_group-openid", last_seen=now - timedelta(days=20)),
         )
         session.add(MainAccountMapping(user_id="openid-2", main_account="10001"))
         await session.commit()

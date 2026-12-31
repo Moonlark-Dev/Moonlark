@@ -81,7 +81,7 @@ async def _(bot: Bot, event: Event, user_id: str = get_user_id()) -> None:
 @scheduler.scheduled_job("cron", hour=4, minute=0, id="wakeuprank_cleanup")
 async def cleanup_invalid_records() -> None:
     async with get_session() as session:
-        await session.execute(delete(RiseData).where(RiseData.valid == False))  # noqa: E712
+        await session.execute(delete(RiseData).where(RiseData.valid == False))  # ruff: ignore[true-false-comparison]
         await session.commit()
 
 
@@ -113,8 +113,9 @@ async def _fmt_time_no_seconds(avg_seconds: float) -> str:
 async def _get_user_valid_records(session, user_id: str):
     result = await session.execute(
         select(RiseData.wake_time, RiseData.record_date).where(
-            RiseData.user_id == user_id, RiseData.valid == True
-        )  # noqa: E712
+            RiseData.user_id == user_id,
+            RiseData.valid == True,
+        ),  # noqa: E712
     )
     return result.all()
 
@@ -162,7 +163,7 @@ async def get_rise_ranking_data(user_id: str) -> list[RankingData]:
                 .over(partition_by=RiseData.record_date, order_by=[RiseData.wake_time, RiseData.user_id])
                 .label("rn"),
             ).where(
-                RiseData.valid == True
+                RiseData.valid == True,
             )  # noqa: E712
         ).subquery()
 
@@ -192,7 +193,7 @@ async def get_rise_ranking_data(user_id: str) -> list[RankingData]:
             else:
                 avg_time_str = "00:00:00"
             ranked_data.append(
-                {"user_id": uid, "data": count, "info": await lang.text("wakeuprank.avg_time", user_id, avg_time_str)}
+                {"user_id": uid, "data": count, "info": await lang.text("wakeuprank.avg_time", user_id, avg_time_str)},
             )
     return ranked_data
 
@@ -203,8 +204,8 @@ async def get_avg_ranking_data(user_id: str) -> list[RankingData]:
         rows = (
             await session.execute(
                 select(RiseData.user_id, RiseData.record_date, RiseData.wake_time).where(
-                    RiseData.valid == True
-                )  # noqa: E712
+                    RiseData.valid == True,
+                ),  # noqa: E712
             )
         ).all()
     if not rows:
@@ -234,7 +235,7 @@ async def get_avg_ranking_data(user_id: str) -> list[RankingData]:
                 "data": round(avg_seconds),
                 "display": display_time,
                 "info": await lang.text("wakeuprank.record_count", user_id, count),
-            }
+            },
         )
     return ranked_data
 
@@ -307,7 +308,7 @@ async def _(
             (
                 await session.execute(
                     select(RiseData)
-                    .where(RiseData.record_date == today, RiseData.valid == True)  # noqa: E712
+                    .where(RiseData.record_date == today, RiseData.valid == True)  # ruff: ignore[true-false-comparison]
                     .order_by(RiseData.wake_time),
                 )
             )

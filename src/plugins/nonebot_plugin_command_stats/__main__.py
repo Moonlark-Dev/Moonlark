@@ -120,7 +120,7 @@ async def get_command_ranking(days: int = 7, limit: int = 10) -> list[dict]:
             .where(CommandUsage.command != "")
             .group_by(CommandUsage.command)
             .order_by(desc("count"))
-            .limit(limit)
+            .limit(limit),
         )
         rows = result.all()
 
@@ -142,7 +142,7 @@ async def get_total_stats(days: int = 7) -> dict:
     async with get_session() as session:
         # 总使用次数
         total_result = await session.execute(
-            select(func.count(CommandUsage.id)).where(CommandUsage.used_at >= cutoff).where(CommandUsage.command != "")
+            select(func.count(CommandUsage.id)).where(CommandUsage.used_at >= cutoff).where(CommandUsage.command != ""),
         )
         total_count = total_result.scalar() or 0
 
@@ -150,7 +150,7 @@ async def get_total_stats(days: int = 7) -> dict:
         user_result = await session.execute(
             select(func.count(distinct(CommandUsage.user_id)))
             .where(CommandUsage.used_at >= cutoff)
-            .where(CommandUsage.command != "")
+            .where(CommandUsage.command != ""),
         )
         user_count = user_result.scalar() or 0
 
@@ -158,7 +158,7 @@ async def get_total_stats(days: int = 7) -> dict:
         cmd_result = await session.execute(
             select(func.count(distinct(CommandUsage.command)))
             .where(CommandUsage.used_at >= cutoff)
-            .where(CommandUsage.command != "")
+            .where(CommandUsage.command != ""),
         )
         cmd_count = cmd_result.scalar() or 0
 

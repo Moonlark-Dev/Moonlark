@@ -19,11 +19,11 @@ class FakeSession:
         from nonebot_plugin_trade.models import Candle, Holding, MarketState
 
         if isinstance(obj, Candle):
-            self.objects[(Candle, (obj.day, obj.slot))] = obj
+            self.objects[Candle, (obj.day, obj.slot)] = obj
         elif isinstance(obj, Holding):
-            self.objects[(Holding, obj.user_id)] = obj
+            self.objects[Holding, obj.user_id] = obj
         elif isinstance(obj, MarketState):
-            self.objects[(MarketState, obj.id)] = obj
+            self.objects[MarketState, obj.id] = obj
 
     async def flush(self) -> None:
         return None
@@ -267,7 +267,8 @@ def test_engine_state_serialization_roundtrip():
     raw_with_model = encode_engine_state(with_model)
     restored = decode_engine_state(raw_with_model)
     assert restored == with_model
-    assert restored is not None and restored.daily_model is not None
+    assert restored is not None
+    assert restored.daily_model is not None
     assert restored.daily_model.lock_target is False
 
     # 空值、损坏 JSON、非对象或非法字段一律按未初始化处理
@@ -307,7 +308,8 @@ def test_daily_model_randomization_varies_across_days():
     init_day(state_b, TRADE_DAY)
     engine_a = get_engine_state(state_a)
     engine_b = get_engine_state(state_b)
-    assert engine_a is not None and engine_b is not None
+    assert engine_a is not None
+    assert engine_b is not None
     assert engine_a.daily_model is not None
     assert engine_a == engine_b
 
@@ -410,10 +412,11 @@ async def test_tick_generates_candlebridge_ohlc_and_respects_floor():
 
     await apply_tick(state, datetime(2026, 11, 19, 9, 0), session)
     after = get_engine_state(state)
-    assert after is not None and before is not None
+    assert after is not None
+    assert before is not None
     assert after.rng_state != before.rng_state
 
-    first_candle = session.objects[(Candle, (TRADE_DAY, 11))]
+    first_candle = session.objects[Candle, (TRADE_DAY, 11)]
     assert first_candle.open == pytest.approx(10.0)
     assert first_candle.close == pytest.approx(state.price)
     # 5 分钟内含 60 个 5 秒细步，天然形成上下影线
@@ -424,7 +427,7 @@ async def test_tick_generates_candlebridge_ohlc_and_respects_floor():
     # 价格贴近地板价时，细步路径和收盘价均不会跌破 0.01
     state.price = PRICE_FLOOR
     await apply_tick(state, datetime(2026, 11, 19, 9, 5), session)
-    floor_candle = session.objects[(Candle, (TRADE_DAY, 12))]
+    floor_candle = session.objects[Candle, (TRADE_DAY, 12)]
     assert state.price >= PRICE_FLOOR
     assert floor_candle.low >= PRICE_FLOOR
     assert floor_candle.high >= floor_candle.close >= PRICE_FLOOR
@@ -479,7 +482,7 @@ async def test_ensure_market_cross_day():
         assert state.day_open == pytest.approx(day_open)
         assert state.last_tick_at == datetime(2026, 11, 20, 8, 5)
         assert len([key for key in session.objects if key[0] is Candle]) == 192
-        first_candle = session.objects[(Candle, (date(2026, 11, 20), 0))]
+        first_candle = session.objects[Candle, (date(2026, 11, 20), 0)]
         assert first_candle.open == pytest.approx(day_open)
 
         # 跨多日离线补算：每个 08:00 各跳一次
@@ -563,13 +566,13 @@ async def test_buy_fee_and_impact():
     assert result.average_cost_after == pytest.approx(10.10)
     assert state.float_shares == 99900
 
-    holding = session.objects[(Holding, FakeUser.user_id)]
+    holding = session.objects[Holding, FakeUser.user_id]
     assert holding.shares == 100
     assert holding.cost_basis == pytest.approx(1010.0)
     assert holding.total_bought == pytest.approx(1010.0)
     assert holding.total_sold == pytest.approx(0.0)
 
-    candle = session.objects[(Candle, (TRADE_DAY, 24))]
+    candle = session.objects[Candle, (TRADE_DAY, 24)]
     assert candle.open == pytest.approx(10.0)
     assert candle.close == pytest.approx(10.01)
     assert candle.volume == 100
@@ -734,7 +737,7 @@ async def test_trade_totals_accumulate_across_rounds():
     state = make_state()
     user = FakeUser(2000)
     await execute_buy(session, state, user, "100", datetime(2026, 11, 19, 10, 0))
-    holding = session.objects[(Holding, FakeUser.user_id)]
+    holding = session.objects[Holding, FakeUser.user_id]
     assert holding.total_bought == pytest.approx(1010.0)
     assert holding.total_sold == pytest.approx(0.0)
 
@@ -1172,7 +1175,7 @@ async def test_buy_before_first_tick_updates_candle():
     user = FakeUser(2000)
     await execute_buy(session, state, user, "100", datetime(2026, 11, 19, 8, 2))
 
-    candle = session.objects[(Candle, (TRADE_DAY, 0))]
+    candle = session.objects[Candle, (TRADE_DAY, 0)]
     assert candle.open == pytest.approx(10.0)
     assert candle.close == pytest.approx(10.01)
     assert candle.volume == 100
@@ -2084,7 +2087,7 @@ async def test_tick_keeps_trade_extremes():
     session = FakeSession()
     state = make_state(price=10.5)
     await update_candle_on_trade(session, state, datetime(2026, 11, 19, 8, 55), 10.0, 10.5, 100)
-    candle = session.objects[(Candle, (TRADE_DAY, 11))]
+    candle = session.objects[Candle, (TRADE_DAY, 11)]
     assert candle.high == pytest.approx(10.5)
     assert candle.low == pytest.approx(10.0)
 

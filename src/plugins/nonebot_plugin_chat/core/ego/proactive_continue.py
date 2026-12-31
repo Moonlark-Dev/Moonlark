@@ -137,7 +137,7 @@ async def get_recent_private_conversation(
     cutoff = datetime.fromtimestamp(now_timestamp - CONTINUE_CHAT_WINDOW_HOURS * 3600)
     async with get_session() as db_session:
         max_index = await db_session.scalar(
-            select(func.max(ChatContextMessage.context_index)).where(ChatContextMessage.session_id == session_key)
+            select(func.max(ChatContextMessage.context_index)).where(ChatContextMessage.session_id == session_key),
         )
         if max_index is None:
             return None
@@ -149,7 +149,7 @@ async def get_recent_private_conversation(
                     ChatContextMessage.context_index == int(max_index),
                     ChatContextMessage.timestamp >= cutoff,
                 )
-                .order_by(ChatContextMessage.timestamp, ChatContextMessage.index)
+                .order_by(ChatContextMessage.timestamp, ChatContextMessage.index),
             )
         ).all()
 

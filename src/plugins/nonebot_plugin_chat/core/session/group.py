@@ -34,7 +34,8 @@ class GroupSession(BaseSession):
     async def get_user_info(self, user_id: str) -> AdapterUserInfo:
         if isinstance(self.bot, OB11Bot):
             member_info = await self.bot.get_group_member_info(
-                group_id=int(self.adapter_group_id), user_id=int(user_id)
+                group_id=int(self.adapter_group_id),
+                user_id=int(user_id),
             )
             adapter_nickname = member_info["nickname"]
             user = await get_user(user_id)
@@ -59,12 +60,16 @@ class GroupSession(BaseSession):
                 if uid == user_id:
                     return AdapterUserInfo(nickname=nickname, sex="unknown", role="member", join_time=0, card=None)
         return AdapterUserInfo(
-            nickname=(await get_user(user_id)).get_nickname(), sex="unknown", role="member", join_time=0, card=None
+            nickname=(await get_user(user_id)).get_nickname(),
+            sex="unknown",
+            role="member",
+            join_time=0,
+            card=None,
         )
 
     async def _get_ob11_group_users(self) -> dict[str, str]:
         """通过 OneBot 11 接口获取「昵称 -> 用户 ID」映射"""
-        bot = cast(OB11Bot, self.bot)
+        bot = cast("OB11Bot", self.bot)
         users: dict[str, str] = {}
         for user in await bot.get_group_member_list(group_id=int(self.adapter_group_id)):
             adapter_nickname = user["nickname"]
@@ -79,7 +84,7 @@ class GroupSession(BaseSession):
         if users:
             return users
         # 缓存尚未建立时同步一次，失败则由调用方回退到消息缓存
-        await ensure_group_members(cast(QQBot, self.bot), self.adapter_group_id)
+        await ensure_group_members(cast("QQBot", self.bot), self.adapter_group_id)
         return await get_group_member_nickname_map(self.adapter_group_id)
 
     async def get_users(self) -> dict[str, str]:
@@ -90,7 +95,7 @@ class GroupSession(BaseSession):
             elif isinstance(self.bot, QQBot):
                 # 与 OneBot 11 一致，@ 解析以群成员列表为准，取不到时回退到消息缓存
                 qq_users = await self._get_qq_group_users()
-                self.group_users = qq_users if qq_users else {**self.group_users, **cached_users}
+                self.group_users = qq_users or {**self.group_users, **cached_users}
             else:
                 self.group_users = cached_users
         return self.group_users
@@ -167,7 +172,7 @@ class GroupSession(BaseSession):
         time_to_last_message = (dt - self.cached_messages[-1]["send_time"]).total_seconds()
         wait_threshold = max(15, 60 - (await get_group_hot_score(self.session_id))[2])
         recent_message_count = len(
-            [msg for msg in self.cached_messages if (dt - msg["send_time"]) < timedelta(minutes=5)]
+            [msg for msg in self.cached_messages if (dt - msg["send_time"]) < timedelta(minutes=5)],
         )
         if (
             wait_threshold < time_to_last_message

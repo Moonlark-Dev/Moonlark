@@ -4,14 +4,13 @@ from types import SimpleNamespace
 
 from nonebot import logger
 from nonebot.adapters import Bot, Event
-from nonebot_plugin_alconna import Alconna, Args, Option, UniMessage, get_target, on_alconna
+from nonebot_plugin_alconna import Alconna, Args, Option, get_target, on_alconna
 from nonebot_plugin_items.base.gift import GiftItem
 from nonebot_plugin_larkuser import get_nickname, get_user, patch_matcher
 from nonebot_plugin_larkutils.group import get_group_id
 from nonebot_plugin_larkutils.user import get_user_id, is_private_message
 
 from ..__main__ import lang
-from ..item import BagItem
 from ..utils.item import get_bag_items, get_bag_item
 
 present = on_alconna(Alconna("present", Args["index?", int], Option("--count|-c", Args["count", int, 1])))
@@ -49,7 +48,6 @@ async def _trigger_gift_response(
         from nonebot_plugin_chat.core.session import (
             create_private_session,
             get_session_directly,
-            get_group_session_forced,
         )
 
         nickname = await get_nickname(user_id, bot, event)
@@ -74,7 +72,7 @@ async def _trigger_gift_response(
         # 群聊且未启用 chat：发起主动私聊
         await _send_proactive_gift(bot, user_id, nickname, item_name)
 
-    except Exception as e:
+    except Exception:
         logger.exception("触发礼物回复失败")
 
 
