@@ -477,3 +477,27 @@ async def test_send_proactive_sends_and_increments_unreplied() -> None:
     assert result == "已向 小明 发送主动私聊"
     send_mock.assert_awaited_once_with("bot-instance", "u1", "在吗")
     assert chat_session.unreplied_count == 1
+
+
+async def test_get_non_candidate_private_session_keys() -> None:
+    from nonebot_plugin_chat.core.ego import proactive_chat_ctrl as ctrl
+
+    captured: dict = {}
+    rows = [("qq_u2", "u2"), ("qq_u3", "u3")]
+
+    async def fake_execute(stmt: object) -> SimpleNamespace:
+        captured["stmt"] = stmt
+        return SimpleNamespace(all=lambda: rows)
+
+    session_cm = AsyncMock()
+    session_cm.__aenter__.return_value = SimpleNamespace(execute=fake_execute)
+    controller = ctrl.ProactiveChatController(moonlark_main=None)  # type: ignore[arg-type]
+
+    with patch.object(ctrl, "get_session", return_value=session_cm):
+        excluded = await controller._get_non_candidate_private_session_keys(  # noqa: SLF001
+            {"u1": {"nickname": "小明", "fav": 0.5}},
+        )
+
+    assert excluded == {"qq_u2", "qq_u3"}
+    # 按用户 ID 排除候选名单之外的人；群聊不受影响
+    assert "user_id NOT IN" in str(captured["stmt"])

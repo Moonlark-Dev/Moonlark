@@ -1,0 +1,7 @@
+description: |
+  根据博客 ID 获取博客的完整内容。可先用初始上下文或 query_session_events 等给出的博客标题与 ID 定位。
+parameters:
+  - name: blog_id
+    description: "博客的数字 ID。"
+    type: integer
+    required: true

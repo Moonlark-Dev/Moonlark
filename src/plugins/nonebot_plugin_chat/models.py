@@ -379,3 +379,6 @@ class SessionEvent(Model):
     created_at: Mapped[datetime] = mapped_column(DateTime(), default=datetime.now)
     # 该事件总结对应的 ChatContextMessage.block_id，滑动窗口按 block 回溯删除历史消息
     block_id: Mapped[int] = mapped_column(Integer(), default=0, server_default="0", index=True)
+    # 该事件总结所属上下文的 context_index；block_id 会在新上下文里重新计数，需要它才能精确取回 block
+    # 旧数据没有记录时为 NULL（读取时可按消息时间推断）
+    context_index: Mapped[Optional[int]] = mapped_column(Integer(), nullable=True, default=None)

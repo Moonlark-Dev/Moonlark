@@ -1157,6 +1157,19 @@ class ChatContext:
     # 滑动窗口
     # ------------------------------------------------------------------
 
+    def last_llm_message_time(self) -> Optional[datetime]:
+        """最后一条进入 LLM 上下文的消息时间（不含前导 system / meta）
+
+        用于区分「安静上下文」与「上次请求之后又有新消息进入上下文」：后者不能直接
+        重置上下文，否则会丢掉尚未处理的新消息 / 事件。
+        """
+        timestamps = [
+            message.timestamp
+            for message in self._messages
+            if message.in_llm_context and message.block_id > PREAMBLE_BLOCK_ID
+        ]
+        return max(timestamps) if timestamps else None
+
     async def last_request_time(self) -> Optional[datetime]:
         """上一次请求的时间：最后一条带 request id 的消息的 timestamp
 

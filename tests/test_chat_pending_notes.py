@@ -220,6 +220,16 @@ async def test_run_pending_note_cycle_keeps_notes_when_round_fails() -> None:
     processor.session.post_event.assert_not_awaited()
 
 
+def test_memory_round_trace_id_keeps_gemini_suffix() -> None:
+    """OpenAI 与正常请求共用 trace id，Gemini 保持 :memory 后缀不变"""
+    import importlib
+
+    message_module = importlib.import_module("nonebot_plugin_chat.core.message")
+
+    assert message_module.memory_round_trace_id("openai", "qq_1:3") == "qq_1:3"
+    assert message_module.memory_round_trace_id("gemini", "qq_1:3") == "qq_1:3:memory"
+
+
 def test_record_memory_round_note_only_when_round_active() -> None:
     """只有记忆整理轮次进行中才记录新增笔记，正常聊天里的 push_note 不会被算进去"""
     import importlib
@@ -345,6 +355,7 @@ async def test_run_memory_round_uses_same_prefix_and_restricted_tools() -> None:
         await sent_tools[1]["func"](message_content="你好")
         == "记忆整理轮次只能使用笔记相关工具，不能使用 send_message。"
     )
-    assert captured["trace_id"] == "qq_1:3:memory"
-    # 请求结束后记录了请求时间，供滑动窗口判断缓存有效期
+    # OpenAI 复用正常 Chat 的 trace id，刷新同一份前缀缓存（Gemini 才保留 :memory）
+    assert captured["trace_id"] == "qq_1:3"
+    # 请求结束后记录了请求时间，供 heartbeat / TTL 判断缓存有效期
     assert recorded == ["request_time"]

@@ -24,7 +24,7 @@ import httpx
 from nonebot import get_driver, logger, require
 from nonebot.adapters import Bot, Event
 from nonebot.typing import T_State
-from nonebot_plugin_alconna import File
+from nonebot_plugin_alconna import File, Video
 from nonebot_plugin_localstore import get_cache_dir
 from nonebot_plugin_openai import fetch_message
 from nonebot_plugin_openai.utils.message import generate_message, get_message, get_message_text
@@ -156,12 +156,12 @@ async def get_file_url(file_id: str, bot: OneBotV11Bot) -> str:
     return (await bot.call_api("get_file", file_id=file_id))["url"]
 
 
-async def get_file_summary(segment: File, event: Event, bot: Bot, state: T_State) -> tuple[str, str, str]:
+async def get_file_summary(segment: File | Video, event: Event, bot: Bot, state: T_State) -> tuple[str, str, str]:
     """
-    获取文件摘要信息
+    获取文件或视频摘要信息
 
     Args:
-        segment: 文件消息段
+        segment: 文件或视频消息段（QQ 官方适配器的视频附件会被转换成 Video 段）
         event: 事件对象
         bot: Bot 对象
         state: 状态字典
@@ -178,8 +178,9 @@ async def get_file_summary(segment: File, event: Event, bot: Bot, state: T_State
     elif not file_url:
         file_url = ""
 
-    # 判断是否为视频文件
-    if is_video_file(file_name):
+    # 判断是否为视频：Video 段本身就是视频（QQ 适配器的视频附件默认名为 video.mp4），
+    # 文件名扩展名只用于识别伪装成普通 File 段的视频
+    if isinstance(segment, Video) or is_video_file(file_name):
         file_type = "video"
         description = "正在分析视频内容..."
 

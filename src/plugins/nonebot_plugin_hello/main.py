@@ -88,7 +88,7 @@ async def _(event: Event, user_id: str = get_user_id(), session_id: str = get_gr
         await lang.send("at.unregistered", user_id)
     elif time_segment_name == "midnight":
         await lang.send("at.special.midnight", user_id)
-    elif random.random() <= 0.05 or (
+    elif random.random() <= 0.05 or (  # nosec B311
         at_data["greetings"][cast("GreetingCountKey", f"{time_segment_name}_count")] == 20
         and not at_data["greetings"][cast("GreetingKey", time_segment_name)]
     ):
@@ -96,7 +96,10 @@ async def _(event: Event, user_id: str = get_user_id(), session_id: str = get_gr
         if not at_data["greetings"][cast("GreetingKey", time_segment_name)]:
             at_data["greetings"][cast("GreetingKey", time_segment_name)] = True
             await user.add_fav(AT_GREETING_FAV)
-    elif at_data["greetings"][cast("GreetingCountKey", f"{time_segment_name}_count")] >= 20 and random.random() <= 0.05:
+    elif (
+        at_data["greetings"][cast("GreetingCountKey", f"{time_segment_name}_count")] >= 20
+        and random.random() <= 0.05  # nosec B311
+    ):
         await lang.send("at.busy", user_id)
     else:
         await lang.send("at.normal", user_id)

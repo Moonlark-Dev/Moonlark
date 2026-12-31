@@ -131,7 +131,7 @@ command:
       more: 更多
       less: 更少
       standard: 标准
-      off: 关闭
+      'off': 关闭
     current: 当前主动私聊档位：{}（{}）。
     cooldown: 按当前好感度，主动私聊冷却时间：{}。
     cooldown_hours: "{} 小时"
@@ -196,6 +196,7 @@ command:
     enhance: 回复增强
     stream: 流式发送
     gal_mode: 备选回复
+    proactive: 主动私聊
     item: "{}：{}"
     item_md: "- {}：{}"
     footer: 使用 {__prefix__}chat setting <设置项> 查看并修改。
@@ -648,6 +649,14 @@ ask_ai:
 
     {}
   failed_prompt: "[事件] 你之前使用 ask_ai 工具处理的请求「{}」在后台处理失败（错误信息：{}）。"
+query_memory:
+  accepted: query_memory 任务已在后台开始执行。
+  empty_query: "查询内容为空，无法检索记忆。"
+  result_prompt: |
+    [事件] 你之前使用 query_memory 工具发起的记忆查询「{}」已在后台完成，结果如下：
+
+    {}
+  failed_prompt: "[事件] 你之前使用 query_memory 工具发起的记忆查询「{}」在后台处理失败（错误信息：{}）。"
 status:
   info: |
     心情：{}
