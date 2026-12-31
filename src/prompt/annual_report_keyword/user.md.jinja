@@ -1,0 +1,12 @@
+请为以下用户生成 {{ year }} 年度四字关键词与副标题解读：
+
+- 用户昵称：{{ nickname }}
+- 是否为主人：{{ "是" if is_master else "否" }}
+- 关系档位：{{ fav_level_name }}（好感度展示值 {{ fav_display }}）
+- 数据丰度档位：{{ data_tier }}
+- 系统初评称号：{{ persona_title }}（标签：{{ sub_tags }}）
+
+真实互动摘要（JSON）：
+```json
+{{ facts_json }}
+```

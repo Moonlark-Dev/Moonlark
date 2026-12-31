@@ -147,6 +147,7 @@ packages = [
     { include = "nonebot_plugin_sticker_dl", from = "./plugins" },
     { include = "nonebot_plugin_sweet_potato", from = "./plugins" },
     { include = "nonebot_plugin_turtle_soup", from = "./plugins" },
+    { include = "nonebot_plugin_annual_report", from = "./plugins" },
 ]
 
 

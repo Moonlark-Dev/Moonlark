@@ -71,6 +71,12 @@ if TYPE_CHECKING:
     from nonebot_plugin_chat.core.session.base import BaseSession
 
 
+def _is_private_session(session: Any) -> bool:
+    """兼容单元测试中未实现 ``get_session_type`` 的轻量会话桩对象。"""
+    get_session_type = getattr(session, "get_session_type", None)
+    return bool(callable(get_session_type) and get_session_type() == "private")
+
+
 class MessageProcessor:
     # 已发送消息的 Token 退还记录最多保留多少条：撤回是一次很快的操作，
     # 没必要为整天发过的消息一直留着记录。
@@ -134,6 +140,7 @@ class MessageProcessor:
         self._pending_note_cycle_task_handle: Optional[asyncio.Task] = None
         self._memory_round_active = False
         self._memory_round_added_notes: list[dict[str, Any]] = []
+        self._last_active_user_id: str = ""
         # OpenAI 缓存 heartbeat：调度状态、连续无新消息次数、消息计数基线、距上次
         # 记忆整理的 heartbeat 次数
         self._heartbeat_scheduled = False
@@ -648,7 +655,35 @@ class MessageProcessor:
         param: dict[str, Any],
     ) -> tuple[str, str, dict[str, Any]]:
         await self.append_tool_call_history(call_id, name, param)
+        await self._record_daily_tool_call(name)
         return call_id, name, param
+
+    async def _resolve_stat_user_id(self) -> str:
+        last_uid = getattr(self, "_last_active_user_id", "")
+        if last_uid:
+            return last_uid
+        session = getattr(self, "session", None)
+        if _is_private_session(session):
+            adapter_uid = getattr(session, "adapter_user_id", "")
+            if adapter_uid:
+                try:
+                    from nonebot_plugin_larkutils.subaccount import get_main_account
+
+                    return await get_main_account(str(adapter_uid))
+                except Exception:
+                    return str(adapter_uid)
+        return ""
+
+    async def _record_daily_tool_call(self, tool_name: str) -> None:
+        from ..utils.daily_stats import record_chat_tool_call
+
+        stat_uid = await self._resolve_stat_user_id()
+        if stat_uid:
+            await record_chat_tool_call(
+                stat_uid,
+                tool_name,
+                is_private=_is_private_session(getattr(self, "session", None)),
+            )
 
     async def send_function_call_result(self, result: Any) -> Any:
         if self.session.tool_calls_history:
@@ -1079,6 +1114,14 @@ class MessageProcessor:
             data=serialize_cached_message(self_msg),
         )
         await self.session.on_cache_posted()
+        from ..utils.daily_stats import record_bot_chat_reply
+
+        stat_uid = await self._resolve_stat_user_id()
+        if stat_uid:
+            await record_bot_chat_reply(
+                stat_uid,
+                is_private=_is_private_session(getattr(self, "session", None)),
+            )
 
     def _record_reply_timing(self, reply_message_id: str | None = None) -> None:
         """记录回应用时（从 reply_message_id 对应的消息到发送回复的时间）"""
@@ -1189,6 +1232,17 @@ class MessageProcessor:
                 cleaned = re.sub(r"\[.*?\]", "", content)
                 cleaned = re.sub(r"\s+", " ", cleaned).strip()
                 self.session.accumulated_text_length += len(cleaned)
+                if msg_dict.get("user_id"):
+                    from ..utils.daily_stats import record_user_chat_message
+
+                    self._last_active_user_id = msg_dict["user_id"]
+                    await record_user_chat_message(
+                        msg_dict["user_id"],
+                        is_private=_is_private_session(getattr(self, "session", None)),
+                        char_count=len(cleaned),
+                        mentioned=bool(msg_dict.get("to_me", False)),
+                        when=msg_dict.get("send_time"),
+                    )
             logger.debug(f"Accumulated text length: {self.session.accumulated_text_length}")
 
             # 通知 MoonlarkMain 收到消息（更新 SleepController 的 last_message_time）
