@@ -31,7 +31,8 @@ DEFAULT_LETTER_IDENTIFY = "AnnualReport - Letter"
 
 
 class Config(BaseModel):
-    # 默认展示的年度报告年份；<= 0 时自动使用当前年份
+    # 默认展示的年度报告年份；<= 0 时自动选择年度报告年份
+    # （12 月为当年，其余月份为上一个完整年度）
     annual_report_default_year: int = 0
     # 是否启用 LLM 生成年度四字关键词与 Moonlark 亲笔信
     annual_report_llm_enabled: bool = True
@@ -50,10 +51,20 @@ class Config(BaseModel):
 config: Config = get_plugin_config(Config)
 
 
+def max_supported_report_year() -> int:
+    """允许生成报告的最晚年份：不能生成未来年份。"""
+    return datetime.now().year  # ruff: ignore[call-datetime-now-without-tzinfo]
+
+
 def resolve_target_year(year: int | None = None) -> int:
-    """解析目标年份：显式传入 > 配置默认年份 > 当前年份。"""
+    """解析目标年份：显式传入 > 配置默认年份 > 自动选择。
+
+    自动选择时，12 月是年度报告季（展示当年），其余月份展示上一个完整年度，
+    避免 1 月 1 日仍默认生成一份几乎为空、且会长期缓存的「当年报告」。
+    """
     if year is not None and year > 0:
         return year
     if config.annual_report_default_year > 0:
         return config.annual_report_default_year
-    return datetime.now().year  # ruff: ignore[call-datetime-now-without-tzinfo]
+    now = datetime.now()  # ruff: ignore[call-datetime-now-without-tzinfo]
+    return now.year if now.month == 12 else now.year - 1

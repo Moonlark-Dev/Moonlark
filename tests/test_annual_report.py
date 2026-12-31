@@ -87,6 +87,7 @@ async def test_tier2_plus_gets_separate_identifies_and_strict_privacy_isolation(
     from nonebot_plugin_annual_report.service import get_or_generate_report
     from nonebot_plugin_chat.models import (
         BlogPost,
+        ChatContextMessage,
         DiaryPost,
         FavorJudgeRecord,
         Note,
@@ -199,6 +200,20 @@ async def test_tier2_plus_gets_separate_identifies_and_strict_privacy_isolation(
         session.add(
             LuckTrend(user_id=uid, record_date=date(2026, 8, 9), luck_value=12, reroll_count=1),
         )
+        # 同一条私聊消息同时存在于旧 ChatContextMessage：验证新埋点开始后不再重复计入时段
+        session.add(
+            ChatContextMessage(
+                session_id=f"qq_{uid}",
+                context_index=1,
+                index=1,
+                block_id=0,
+                role="user",
+                sub_type="message",
+                timestamp=datetime(2026, 12, 20, 23, 30),  # ruff: ignore[call-datetime-without-tzinfo]
+                content="same private message",
+                data=None,
+            ),
+        )
         await session.commit()
 
     # 写入 2027 长期埋点表 ChatUserDailyStat 并验证读取
@@ -240,6 +255,8 @@ async def test_tier2_plus_gets_separate_identifies_and_strict_privacy_isolation(
     assert bundle.payload["public"]["commands"]["total_calls"] == 1
     assert bundle.payload["public"]["chat"]["daily_stat_msg_count"] == 1
     assert bundle.payload["public"]["chat"]["daily_stat_bot_replies"] == 1
+    # 23 点只有新埋点的 1 条私聊消息 + 1 次 rua；旧 ChatContextMessage 不再重复计数
+    assert bundle.payload["public"]["clock"]["hourly_counts"][23] == 2
     assert bundle.payload["public"]["chat"]["diary_mentions"] == 1
     assert bundle.payload["public"]["chat"]["blog_mentions"] == 1
     assert bundle.payload["public"]["yoy"]["fav_delta_display"] == 70
@@ -263,12 +280,17 @@ async def test_tier2_plus_gets_separate_identifies_and_strict_privacy_isolation(
     assert "PUBLIC_QUOTE_SAFE_FOR_GROUP" in html_public
     assert "PUBLIC_QUOTE_SAFE_FOR_GROUP" in html_card
 
+    # 新年小约定可能含私聊细节，只能在私密版展示
+    assert "2027 年也要天天贴贴喵～" not in html_public
+    assert "2027 年也要天天贴贴喵～" not in html_card
+
     # 私密版必须完整展示记忆板与亲笔信
     assert "PRIVATE_LETTER_BODY_ONLY_IN_DM" in html_private
     assert "PRIVATE_HEARTBEAT_MESSAGE_SECRET" in html_private
     assert "PRIVATE_PROACTIVE_SECRET_TEXT" in html_private
     assert "PRIVATE_NOTE_SECRET_CONFESSION" in html_private
     assert "PRIVATE_TOPIC_SECRET" in html_private
+    assert "2027 年也要天天贴贴喵～" in html_private
 
 
 async def test_group_private_subcommand_is_blocked() -> None:
@@ -320,3 +342,132 @@ async def test_keyword_normalization_and_master_persona() -> None:
     )
     assert persona["code"] == "beloved_master"
     assert "唯一的主人" in persona["sub_tags"]
+
+
+async def test_note_memories_are_owned_by_session_and_master_by_id() -> None:
+    from nonebot_plugin_annual_report.collector import collect_annual_report_data
+    from nonebot_plugin_chat.models import Note
+    from nonebot_plugin_orm import get_session
+
+    victim = "ar_victim_note_101"
+    attacker = "ar_attacker_note_102"
+    fake_master = "ar_fake_master_103"
+    shared_nickname = "同名受害者"
+    await _seed_user(
+        victim, nickname=shared_nickname, fav=0.2, register_time=datetime(2026, 1, 1, 12, 0)
+    )  # ruff: ignore[call-datetime-without-tzinfo]
+    await _seed_user(
+        attacker, nickname=shared_nickname, fav=0.2, register_time=datetime(2026, 1, 1, 12, 0)
+    )  # ruff: ignore[call-datetime-without-tzinfo]
+    await _seed_user(
+        fake_master, nickname="XiaoDeng3386", fav=0.2, register_time=datetime(2026, 1, 1, 12, 0)
+    )  # ruff: ignore[call-datetime-without-tzinfo]
+
+    created_time = datetime(2026, 5, 1, 12, 0).timestamp()  # ruff: ignore[call-datetime-without-tzinfo]
+    async with get_session() as session:
+        session.add(
+            Note(
+                context_id=f"qq_{victim}",
+                content="VICTIM_OWNED_PRIVATE_NOTE",
+                keywords="秘密",
+                type="user",
+                subject=shared_nickname,
+                private=True,
+                created_time=created_time,
+            ),
+        )
+        session.add(
+            Note(
+                context_id=f"qq_{victim}",
+                content="VICTIM_OWNED_PUBLIC_NOTE",
+                keywords="日常",
+                type="user",
+                subject=shared_nickname,
+                private=False,
+                created_time=created_time,
+            ),
+        )
+        await session.commit()
+
+    attacker_report = await collect_annual_report_data(attacker, 2026)
+    attacker_private = attacker_report["private"]["chat"]["memories"]
+    attacker_public = attacker_report["public"]["chat"]["public_memories"]
+    assert "VICTIM_OWNED_PRIVATE_NOTE" not in attacker_private
+    assert "VICTIM_OWNED_PUBLIC_NOTE" not in attacker_private
+    assert "VICTIM_OWNED_PRIVATE_NOTE" not in attacker_public
+    assert "VICTIM_OWNED_PUBLIC_NOTE" not in attacker_public
+
+    victim_report = await collect_annual_report_data(victim, 2026)
+    assert "VICTIM_OWNED_PRIVATE_NOTE" in victim_report["private"]["chat"]["memories"]
+    assert "VICTIM_OWNED_PUBLIC_NOTE" in victim_report["public"]["chat"]["public_memories"]
+
+    fake_master_report = await collect_annual_report_data(fake_master, 2026)
+    assert fake_master_report["public"]["bond"]["is_master"] is False
+
+
+async def test_cached_report_expires_in_progress_snapshot() -> None:
+    from nonebot_plugin_annual_report.config import ANNUAL_REPORT_SCHEMA_VERSION
+    from nonebot_plugin_annual_report.models import AnnualReportSnapshot
+    from nonebot_plugin_annual_report.service import get_cached_report
+    from nonebot_plugin_orm import get_session
+
+    uid = "ar_cache_104"
+    year = 2025
+    async with get_session() as session:
+        await session.merge(
+            AnnualReportSnapshot(
+                user_id=uid,
+                year=year,
+                schema_version=ANNUAL_REPORT_SCHEMA_VERSION,
+                data_tier="L0",
+                payload_json="{}",
+                keyword_json="{}",
+                letter_json=None,
+                claimed_reward=False,
+                generated_at=datetime(2025, 12, 30, 12, 0),  # ruff: ignore[call-datetime-without-tzinfo]
+            ),
+        )
+        await session.commit()
+
+    # 年度尚未结束时生成的快照，跨年后必须失效并重新生成最终版
+    assert await get_cached_report(uid, year) is None
+
+    async with get_session() as session:
+        await session.merge(
+            AnnualReportSnapshot(
+                user_id=uid,
+                year=year,
+                schema_version=ANNUAL_REPORT_SCHEMA_VERSION,
+                data_tier="L0",
+                payload_json="{}",
+                keyword_json="{}",
+                letter_json=None,
+                claimed_reward=False,
+                generated_at=datetime(2026, 1, 1, 0, 10),  # ruff: ignore[call-datetime-without-tzinfo]
+            ),
+        )
+        await session.commit()
+
+    assert await get_cached_report(uid, year) is not None
+
+
+async def test_annual_baseline_is_frozen_once() -> None:
+    from nonebot_plugin_annual_report.baseline import capture_annual_baselines
+    from nonebot_plugin_annual_report.models import AnnualUserBaseline
+    from nonebot_plugin_orm import get_session
+
+    uid = "ar_baseline_105"
+    year = 2024
+    await _seed_user(
+        uid, nickname="基线用户", fav=0.1, register_time=datetime(2023, 1, 1, 12, 0), vimcoin=100.0
+    )  # ruff: ignore[call-datetime-without-tzinfo]
+    await capture_annual_baselines(year)
+    await _seed_user(
+        uid, nickname="基线用户", fav=0.1, register_time=datetime(2023, 1, 1, 12, 0), vimcoin=999.0
+    )  # ruff: ignore[call-datetime-without-tzinfo]
+    written = await capture_annual_baselines(year)
+    assert written == 0
+    async with get_session() as session:
+        row = await session.get(AnnualUserBaseline, {"user_id": uid, "year": year})
+        assert row is not None
+        assert row.vimcoin == 100.0

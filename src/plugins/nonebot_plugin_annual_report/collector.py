@@ -44,6 +44,7 @@ from nonebot_plugin_chat.core.ego.event_collector import normalize_event_content
 from nonebot_plugin_chat.models import (
     BlogPost,
     ChatContextMessage,
+    ChatGroup,
     ChatUserDailyStat,
     DiaryPost,
     FavorJudgeRecord,
@@ -133,11 +134,10 @@ def is_letter_eligible(is_registered: bool, fav_raw: float) -> bool:
     return is_registered and get_fav_level_key(fav_raw) != "stranger"
 
 
-def _is_master_user(user_id: str, nickname: str) -> bool:
+def _is_master_user(user_id: str) -> bool:
+    """只按配置的主账号 ID 判定主人，绝不按可修改的昵称判定。"""
     master_id = (getattr(chat_config, "chat_master_user_id", "") or "").strip()
-    if master_id and user_id == master_id:
-        return True
-    return nickname.strip() == "XiaoDeng3386"
+    return bool(master_id) and user_id == master_id
 
 
 def _truncate_text(text: str, max_len: int) -> str:
@@ -242,6 +242,7 @@ def _scan_archive_messages(
     hour_counter: Counter[int],
     tool_counter: Counter[str],
     latest_night: dict[str, Any] | None,
+    cutoff: datetime | None = None,
 ) -> tuple[dict[str, Any] | None, int]:
     msg_count = 0
     for item in messages or []:
@@ -250,12 +251,14 @@ def _scan_archive_messages(
         dt = _parse_iso_datetime(item.get("timestamp"))
         if dt is None or not (year_start <= dt < year_end):
             continue
+        counted = cutoff is None or dt < cutoff
         role = item.get("role")
         if role == "user" and item.get("sub_type", "") == "message":
-            msg_count += 1
-            hour_counter[dt.hour] += 1
             latest_night = _update_latest_night(latest_night, dt)
-        elif role == "assistant" and item.get("tool_calls"):
+            if counted:
+                msg_count += 1
+                hour_counter[dt.hour] += 1
+        elif role == "assistant" and item.get("tool_calls") and counted:
             _accumulate_tool_calls(item.get("tool_calls"), tool_counter)
     return latest_night, msg_count
 
@@ -264,6 +267,7 @@ async def _scan_private_context_archives(
     private_session_keys: list[str],
     year_start: datetime,
     year_end: datetime,
+    cutoff: datetime | None = None,
 ) -> tuple[Counter[int], Counter[str], dict[str, Any] | None, int]:
     """从 LocalStore 的 context_archive JSON 中轻量提取指定年份私聊的时段与工具统计。"""
     hour_counter: Counter[int] = Counter()
@@ -299,6 +303,7 @@ async def _scan_private_context_archives(
                 hour_counter,
                 tool_counter,
                 latest_night,
+                cutoff,
             )
             msg_count += delta
     return hour_counter, tool_counter, latest_night, msg_count
@@ -344,12 +349,15 @@ async def _collect_bond_section(
     user_row: UserData,
 ) -> tuple[dict[str, Any], float, bool, int]:
     """聚合账号基础信息与好感度羁绊排名。"""
+    register_time = user_row.register_time
+    if register_time is None:
+        raise UserNotRegisteredError(f"用户 {ctx.user_id} 尚未注册")
     fav_raw = float(user_row.favorability or 0.0)
     fav_display = round(fav_raw * 1000)
     fav_level_key = get_fav_level_key(fav_raw)
     fav_level_name = FAV_LEVEL_LABELS.get(fav_level_key, "素昧平生")
     letter_ok = is_letter_eligible(is_registered=True, fav_raw=fav_raw)
-    is_master = _is_master_user(ctx.user_id, ctx.nickname)
+    is_master = _is_master_user(ctx.user_id)
 
     total_registered = int(
         (
@@ -374,15 +382,14 @@ async def _collect_bond_section(
         round((total_registered - fav_rank) / max(1, total_registered - 1) * 100) if total_registered > 1 else 100
     )
 
-    assert user_row.register_time is not None
-    reg_date = user_row.register_time.date()
+    reg_date = register_time.date()
     days_known = max(1, (ctx.ref_day - reg_date).days + 1)
     bond = {
         "nickname": ctx.nickname,
         "is_master": is_master,
-        "register_date": user_row.register_time.strftime("%Y年%m月%d日"),
+        "register_date": register_time.strftime("%Y年%m月%d日"),
         "days_known": days_known,
-        "is_new_this_year": user_row.register_time.year == ctx.year,
+        "is_new_this_year": register_time.year == ctx.year,
         "level": int(get_level_by_experience(int(user_row.experience or 0))),
         "vimcoin": round(max(0.0, float(user_row.vimcoin or 0.0)), 1),
         "fav_raw": round(fav_raw, 6),
@@ -477,8 +484,10 @@ async def _collect_fav_judges(
             "reason": _truncate_text(best_row.reason, 72),
             "score": int(best_row.score),
         }
-        # 只有明确来自群聊的评语才允许做脱敏公开摘要，私聊不外泄原文
-        if best_row.session_id not in ctx.private_session_keys and best_row.reason:
+        # 白名单：只有 session_id 明确属于已配置群聊的评语才能做公开摘要，
+        # 私聊/历史遗留的空 session_id 一律不公开，避免按排除法误判。
+        group_ids = set((await ctx.session.scalars(select(ChatGroup.group_id))).all())
+        if best_row.session_id in group_ids and best_row.reason:
             best_fav_public_reason = _truncate_text(best_row.reason, 48)
     return (
         len(fav_judge_rows),
@@ -530,27 +539,27 @@ async def _collect_private_events(
 async def _collect_memories_and_profile(
     ctx: _CollectorContext,
 ) -> tuple[list[str], list[str], str | None]:
-    """收集 Moonlark 长期记忆 Note 与 UserProfile，严格隔离 private 记忆。"""
-    all_notes = list((await ctx.session.scalars(select(Note).order_by(Note.created_time.desc()))).all())
+    """收集当前用户私聊上下文中的长期记忆 Note 与 UserProfile，严格隔离 private 记忆。
+
+    Note.subject 是按昵称匹配的召回中心词，而昵称可被任意用户修改、并不唯一；因此归属
+    必须只按 ``context_id``（用户自己的私聊 session key）判定，绝不按昵称匹配。
+    """
+    notes = list(
+        (
+            await ctx.session.scalars(
+                select(Note).where(Note.context_id.in_(ctx.private_session_keys)).order_by(Note.created_time.desc()),
+            )
+        ).all(),
+    )
     private_memories: list[str] = []
     public_memories: list[str] = []
-    nick_lower = ctx.nickname.lower()
-    for note in all_notes:
-        in_private_ctx = note.context_id in ctx.private_session_keys
-        subject_lower = note.subject.strip().lower()
-        matches_user = (
-            in_private_ctx
-            or (note.type in ("user", "basic_info") and subject_lower == nick_lower)
-            or (len(ctx.nickname) >= 2 and subject_lower == nick_lower)
-        )
-        if not matches_user:
-            continue
+    for note in notes:
         snippet = _truncate_text(note.content, 72)
         if not snippet:
             continue
         if len(private_memories) < 4:
             private_memories.append(snippet)
-        if not (note.private or in_private_ctx) and len(public_memories) < 2:
+        if not note.private and len(public_memories) < 2:
             public_memories.append(snippet)
 
     profile_row = await ctx.session.get(UserProfile, {"user_id": ctx.user_id})
@@ -604,7 +613,8 @@ async def _collect_daily_stats_and_archives(
     tool_counter: Counter[str] = Counter()
     for st in daily_stat_rows:
         msg_cnt = int(st.user_msg_count or 0)
-        ctx.monthly_activity[st.stat_date.month - 1] += max(1, msg_cnt // 3)
+        if msg_cnt > 0:
+            ctx.monthly_activity[st.stat_date.month - 1] += max(1, msg_cnt // 3)
         totals["msg_total"] += msg_cnt
         totals["msg_private" if st.is_private else "msg_group"] += msg_cnt
         totals["char_total"] += int(st.user_char_count or 0)
@@ -613,6 +623,14 @@ async def _collect_daily_stats_and_archives(
         totals["rua_year"] += int(st.rua_count or 0)
         _merge_json_int_counter(st.hour_counts, ctx.hour_counter, int_key=True)
         _merge_json_int_counter(st.tool_counts, tool_counter, int_key=False)
+
+    # 新埋点从该用户最早一条私聊日统计开始即为权威数据源；此前时段才回退到
+    # ChatContextMessage / context_archive，避免同一条私聊消息的时段与工具被计两次。
+    private_stat_dates = [st.stat_date for st in daily_stat_rows if st.is_private]
+    stat_cutoff: datetime | None = None
+    if private_stat_dates:
+        first_stat_date = min(private_stat_dates)
+        stat_cutoff = datetime(first_stat_date.year, first_stat_date.month, first_stat_date.day)
 
     ctx_rows = list(
         (
@@ -628,16 +646,19 @@ async def _collect_daily_stats_and_archives(
     ctx_private_msgs = 0
     for row in ctx_rows:
         if row.role == "user" and row.sub_type == "message":
-            ctx_private_msgs += 1
-            ctx.hour_counter[row.timestamp.hour] += 1
             ctx.latest_night = _update_latest_night(ctx.latest_night, row.timestamp)
+            if stat_cutoff is None or row.timestamp < stat_cutoff:
+                ctx_private_msgs += 1
+                ctx.hour_counter[row.timestamp.hour] += 1
         elif row.role == "assistant" and row.tool_calls:
-            _accumulate_tool_calls(row.tool_calls, tool_counter)
+            if stat_cutoff is None or row.timestamp < stat_cutoff:
+                _accumulate_tool_calls(row.tool_calls, tool_counter)
 
     arch_hours, arch_tools, arch_night, arch_msgs = await _scan_private_context_archives(
         ctx.private_session_keys,
         ctx.year_start,
         ctx.year_end,
+        stat_cutoff,
     )
     ctx.hour_counter.update(arch_hours)
     tool_counter.update(arch_tools)
@@ -647,10 +668,10 @@ async def _collect_daily_stats_and_archives(
         ctx.latest_night = arch_night
 
     top_chat_tools = [
-        {"id": tid, "name": TOOL_FRIENDLY_LABELS.get(tid, tid), "count": cnt}
-        for tid, cnt in tool_counter.most_common(4)
+        {"id": tid, "name": TOOL_FRIENDLY_LABELS[tid], "count": cnt}
+        for tid, cnt in tool_counter.most_common()
         if tid in TOOL_FRIENDLY_LABELS
-    ]
+    ][:4]
     return totals, top_chat_tools, ctx_private_msgs + arch_msgs
 
 

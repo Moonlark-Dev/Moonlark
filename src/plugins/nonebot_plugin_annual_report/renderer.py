@@ -168,7 +168,7 @@ def _smooth_path(pts: list[tuple[float, float]], *, y_min: float | None = None, 
 
 def _build_starfield(seed: str, count: int, width: int, height: int, *, max_r: float = 1.6) -> list[dict[str, Any]]:
     """按用户与年份生成确定性的星尘粒子（同一用户每次渲染星空一致）。"""
-    rng = random.Random(f"moonlark-stars-{seed}")
+    rng = random.Random(f"moonlark-stars-{seed}")  # nosec B311
     stars: list[dict[str, Any]] = []
     for idx in range(count):
         r = round(0.35 + rng.random() ** 2.4 * max_r, 2)
@@ -186,7 +186,7 @@ def _build_starfield(seed: str, count: int, width: int, height: int, *, max_r: f
 
 def _build_bokeh(seed: str, count: int, width: int, height: int) -> list[dict[str, Any]]:
     """柔焦光斑（散景），营造镜头前景深与空气感。"""
-    rng = random.Random(f"moonlark-bokeh-{seed}")
+    rng = random.Random(f"moonlark-bokeh-{seed}")  # nosec B311
     return [
         {
             "x": round(rng.random() * width, 1),
@@ -471,7 +471,7 @@ def _build_fireworks(top_commands: list[dict[str, Any]], seed: str) -> dict[str,
     height = 372
     slots = ((214.0, 150.0), (508.0, 128.0), (664.0, 268.0), (372.0, 286.0))
     palette = ("seal", "paper_accent", "#3C5A80", "#6B5A8E")
-    rng = random.Random(f"moonlark-fireworks-{seed}")
+    rng = random.Random(f"moonlark-fireworks-{seed}")  # nosec B311
     max_cnt = max(int(c["count"]) for c in items)
     bursts: list[dict[str, Any]] = []
     for idx, item in enumerate(items):
@@ -755,9 +755,9 @@ def build_template_context(
                 "is_full": True,
             }
         else:
+            # 公开版只展示纯公开事实生成的 public_quote；new_year_wish 可能含私聊细节，只在私密版展示
             letter_ctx = {
                 "text": bundle.letter.get("public_quote", ""),
-                "new_year_wish": bundle.letter.get("new_year_wish", ""),
                 "is_full": False,
             }
 

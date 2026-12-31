@@ -81,10 +81,18 @@ def _row_to_bundle(row: AnnualReportSnapshot, *, from_cache: bool) -> AnnualRepo
 
 
 async def get_cached_report(user_id: str, year: int) -> AnnualReportBundle | None:
-    """读取当前 schema 版本的缓存快照；不存在或版本过期则返回 None。"""
+    """读取当前 schema 版本且仍有效的缓存快照；不存在或已过期则返回 None。"""
     async with get_session() as session:
         row = await session.get(AnnualReportSnapshot, {"user_id": user_id, "year": year})
         if row is None or row.schema_version != ANNUAL_REPORT_SCHEMA_VERSION:
+            return None
+        now = datetime.now()  # ruff: ignore[call-datetime-now-without-tzinfo]
+        year_end = datetime(row.year + 1, 1, 1)  # ruff: ignore[call-datetime-without-tzinfo]
+        # 年份结束后，年内生成的快照不再完整，必须重新生成最终版
+        if row.generated_at < year_end <= now:
+            return None
+        # 进行中的当年报告按天刷新，避免整年都返回年初生成的旧快照
+        if row.year >= now.year and row.generated_at.date() < now.date():
             return None
         return _row_to_bundle(row, from_cache=True)
 

@@ -25,7 +25,8 @@ from nonebot_plugin_larkuid.session import get_user_data
 from nonebot_plugin_larkuser.user.base import MoonlarkUser
 
 from .collector import UserNotRegisteredError
-from .matchers import MAX_REPORT_YEAR, MIN_REPORT_YEAR
+from .config import max_supported_report_year
+from .matchers import MIN_REPORT_YEAR
 from .renderer import render_annual_report_image
 from .service import claim_annual_reward, get_or_generate_report
 
@@ -37,7 +38,7 @@ async def get_my_annual_report(
     year: int,
     user_data: MoonlarkUser = get_user_data(),
 ) -> dict[str, Any]:
-    if not (MIN_REPORT_YEAR <= year <= MAX_REPORT_YEAR):
+    if not (MIN_REPORT_YEAR <= year <= max_supported_report_year()):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid year")
     if not user_data.is_registered():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="user not registered")
@@ -66,7 +67,7 @@ async def get_my_annual_report_image(
     mode: Literal["public", "private", "card"] = Query(default="card"),
     user_data: MoonlarkUser = get_user_data(),
 ) -> Response:
-    if not (MIN_REPORT_YEAR <= year <= MAX_REPORT_YEAR):
+    if not (MIN_REPORT_YEAR <= year <= max_supported_report_year()):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid year")
     if not user_data.is_registered():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="user not registered")
@@ -92,7 +93,7 @@ async def claim_my_annual_report_reward(
     year: int,
     user_data: MoonlarkUser = get_user_data(),
 ) -> dict[str, Any]:
-    if not (MIN_REPORT_YEAR <= year <= MAX_REPORT_YEAR):
+    if not (MIN_REPORT_YEAR <= year <= max_supported_report_year()):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid year")
     if not user_data.is_registered():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="user not registered")

@@ -31,7 +31,7 @@ from nonebot_plugin_larkutils.user import is_private_message
 
 from .baseline import capture_annual_baselines
 from .collector import UserNotRegisteredError
-from .config import config, resolve_target_year
+from .config import config, max_supported_report_year, resolve_target_year
 from .lang import lang
 from .renderer import RenderMode, render_annual_report_image
 from .service import (
@@ -59,7 +59,7 @@ annual_matcher = on_alconna(annual_alc, aliases={"年度报告", "年报"})
 
 def _validate_year(year: int | None) -> int | None:
     target = resolve_target_year(year)
-    if not (MIN_REPORT_YEAR <= target <= MAX_REPORT_YEAR):
+    if not (MIN_REPORT_YEAR <= target <= min(MAX_REPORT_YEAR, max_supported_report_year())):
         return None
     return target
 
@@ -157,7 +157,12 @@ async def _handle_generate_and_send(
 ) -> None:
     target_year = _validate_year(year)
     if target_year is None:
-        await lang.finish("report.invalid_year", user_id, min_year=MIN_REPORT_YEAR, max_year=MAX_REPORT_YEAR)
+        await lang.finish(
+            "report.invalid_year",
+            user_id,
+            min_year=MIN_REPORT_YEAR,
+            max_year=min(MAX_REPORT_YEAR, max_supported_report_year()),
+        )
 
     await _ensure_registered(user_id)
 
@@ -231,7 +236,12 @@ async def _handle_refresh(
         await lang.finish("admin.no_permission", user_id)
     target_year = _validate_year(year)
     if target_year is None:
-        await lang.finish("report.invalid_year", user_id, min_year=MIN_REPORT_YEAR, max_year=MAX_REPORT_YEAR)
+        await lang.finish(
+            "report.invalid_year",
+            user_id,
+            min_year=MIN_REPORT_YEAR,
+            max_year=min(MAX_REPORT_YEAR, max_supported_report_year()),
+        )
     uid = target_user_id or user_id
     try:
         bundle = await get_or_generate_report(uid, target_year, force_refresh=True)
@@ -258,7 +268,12 @@ async def _handle_precompute(
         await lang.finish("admin.no_permission", user_id)
     target_year = _validate_year(year)
     if target_year is None:
-        await lang.finish("report.invalid_year", user_id, min_year=MIN_REPORT_YEAR, max_year=MAX_REPORT_YEAR)
+        await lang.finish(
+            "report.invalid_year",
+            user_id,
+            min_year=MIN_REPORT_YEAR,
+            max_year=min(MAX_REPORT_YEAR, max_supported_report_year()),
+        )
     force = bool(arp.find("precompute.force"))
     await lang.send("admin.precompute_started", user_id, year=target_year)
     stats = await precompute_all_reports(target_year, force=force)
@@ -283,7 +298,12 @@ async def _handle_snapshot(
         await lang.finish("admin.no_permission", user_id)
     target_year = _validate_year(year)
     if target_year is None:
-        await lang.finish("report.invalid_year", user_id, min_year=MIN_REPORT_YEAR, max_year=MAX_REPORT_YEAR)
+        await lang.finish(
+            "report.invalid_year",
+            user_id,
+            min_year=MIN_REPORT_YEAR,
+            max_year=min(MAX_REPORT_YEAR, max_supported_report_year()),
+        )
     count = await capture_annual_baselines(target_year)
     await lang.finish("admin.snapshot_done", user_id, year=target_year, count=count)
 

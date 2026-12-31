@@ -39,9 +39,11 @@ def _get_lock(user_id: str, stat_date: date, is_private: bool) -> asyncio.Lock:
     key = (user_id, stat_date, is_private)
     lock = _KEY_LOCKS.get(key)
     if lock is None:
-        # 避免跨多日运行无限增长：超过上限时清理未被持有的旧锁
+        # 避免跨多日运行无限增长：只淘汰早于今天的旧日期锁，不在锁释放/唤醒窗口里
+        # 删除仍可能被其他协程等待的当日锁（否则同一 key 可能出现两个并发持锁者）。
         if len(_KEY_LOCKS) > 4096:
-            for old_key in [k for k, v in _KEY_LOCKS.items() if not v.locked()]:
+            today = date.today()
+            for old_key in [k for k in _KEY_LOCKS if k[1] < today]:
                 _KEY_LOCKS.pop(old_key, None)
         lock = asyncio.Lock()
         _KEY_LOCKS[key] = lock
@@ -75,10 +77,10 @@ async def _increment_stat(
 ) -> None:
     if not user_id:
         return
-    now = when or datetime.now()  # ruff: ignore[call-datetime-now-without-tzinfo]
-    stat_date = now.date()
-    lock = _get_lock(user_id, stat_date, is_private)
     try:
+        now = when or datetime.now()  # ruff: ignore[call-datetime-now-without-tzinfo]
+        stat_date = now.date()
+        lock = _get_lock(user_id, stat_date, is_private)
         async with lock:
             async with get_session() as db_session:
                 row = await db_session.get(

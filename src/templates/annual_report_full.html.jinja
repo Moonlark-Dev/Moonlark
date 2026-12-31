@@ -526,7 +526,7 @@ body {
       <div class="nickname">{{ bond.nickname }}</div>
       <div class="since">
         {% if bond.is_new_this_year %}
-          初遇于 {{ bond.register_date }}，今年已相伴<span class="num">{{ bond.days_known }}</span>天
+          初遇于 {{ bond.register_date }}，至今已相伴<span class="num">{{ bond.days_known }}</span>天
         {% else %}
           始于 {{ bond.register_date }}，与 Moonlark 相识<span class="num">{{ bond.days_known }}</span>天
         {% endif %}
@@ -959,7 +959,7 @@ body {
     <div class="p-mark"><span class="cn">{{ cn[sec.n - 1] }}</span>人品山水 · 日常游历</div>
     <div class="luck-prose">
       {% if economy.total_sign_count > 0 %}
-      这一年你签到了<span class="num">{{ economy.total_sign_count }}</span>天{% if economy.sign_streak > 1 %}，当前连签<span class="num seal">{{ economy.sign_streak }}</span>天{% endif %}。<br />
+      截至目前累计签到<span class="num">{{ economy.total_sign_count }}</span>天{% if economy.sign_streak > 1 %}，当前连签<span class="num seal">{{ economy.sign_streak }}</span>天{% endif %}。<br />
       {% endif %}
       {% if luck.days_recorded > 0 %}
       测了 {{ luck.days_recorded }} 天人品，平均<span class="num">{{ luck.average }}</span>{% if luck.perfect_count > 0 %}，满分<span class="num seal">{{ luck.perfect_count }}</span>次{% endif %}。<br />
@@ -968,7 +968,7 @@ body {
       在股市里浮沉，收益率<span class="num {% if economy.trade_roi >= 0 %}seal{% else %}blue{% endif %}">{% if economy.trade_roi >= 0 %}+{% endif %}{{ economy.trade_roi }}%</span><span class="soft">（{% if economy.trade_profit >= 0 %}+{% endif %}{{ economy.trade_profit }} vi）</span><br />
       {% endif %}
       {% if economy.minigame_success > 0 or economy.turtle_soup_count > 0 or economy.sweet_potato_holds > 0 %}
-      <span class="soft">游乐场里：{% if economy.minigame_success > 0 %}小游戏胜利 {{ economy.minigame_success }} 次{% endif %}{% if economy.turtle_soup_count > 0 %} · 海龟汤 {{ economy.turtle_soup_count }} 局{% endif %}{% if economy.sweet_potato_holds > 0 %} · 捂热山芋 {{ economy.sweet_potato_holds }} 次{% endif %}{% if economy.quick_math_max > 0 %} · 速算最高 {{ economy.quick_math_max }}{% endif %}</span><br />
+      <span class="soft">截至目前，游乐场里：{% if economy.minigame_success > 0 %}小游戏胜利 {{ economy.minigame_success }} 次{% endif %}{% if economy.turtle_soup_count > 0 %} · 海龟汤 {{ economy.turtle_soup_count }} 局{% endif %}{% if economy.sweet_potato_holds > 0 %} · 捂热山芋 {{ economy.sweet_potato_holds }} 次{% endif %}{% if economy.quick_math_max > 0 %} · 速算最高 {{ economy.quick_math_max }}{% endif %}</span><br />
       {% endif %}
       <span class="soft">Lv.{{ bond.level }} · 持有 {{ bond.vimcoin }} vi · {{ economy.achievement_count }} 枚成就</span>
     </div>

@@ -15,7 +15,7 @@
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 # ##############################################################################
 
-"""年末基线快照任务：每年 12 月 31 日 23:55 自动冻结全服注册用户的累计指标。"""
+"""年末基线快照任务：每年 1 月 1 日 00:05 自动冻结上一个完整年度全服注册用户的累计指标。"""
 
 from __future__ import annotations
 
@@ -39,12 +39,22 @@ from .models import AnnualUserBaseline
 
 
 async def capture_annual_baselines(year: int) -> int:
-    """为指定年份采集所有已注册用户的累计基线快照，返回写入条数。"""
+    """为指定年份采集所有已注册用户的累计基线快照，返回写入条数。
+
+    已存在的年度基线不会被覆盖：冻结值必须代表该年度结束时的累计数，重跑或跨年
+    误调用只能补齐缺失用户，不能把当年基线改写成更晚的累计值。
+    """
     now = datetime.now()  # ruff: ignore[call-datetime-now-without-tzinfo]
     async with get_session() as session:
         users = list(
             (await session.scalars(select(UserData).where(UserData.register_time.is_not(None)))).all(),
         )
+        if not users:
+            return 0
+        existing_ids = set(
+            (await session.scalars(select(AnnualUserBaseline.user_id).where(AnnualUserBaseline.year == year))).all(),
+        )
+        users = [user for user in users if user.user_id not in existing_ids]
         if not users:
             return 0
 
@@ -120,9 +130,10 @@ async def capture_annual_baselines(year: int) -> int:
     return count
 
 
-@scheduler.scheduled_job("cron", month=12, day=31, hour=23, minute=55, id="annual_report_yearly_baseline")
+@scheduler.scheduled_job("cron", month=1, day=1, hour=0, minute=5, id="annual_report_yearly_baseline")
 async def _scheduled_yearly_baseline() -> None:
-    year = datetime.now().year  # ruff: ignore[call-datetime-now-without-tzinfo]
+    # 跨年后冻结刚结束的完整年度，避免 12-31 23:55 漏掉最后 5 分钟的数据
+    year = datetime.now().year - 1  # ruff: ignore[call-datetime-now-without-tzinfo]
     try:
         await capture_annual_baselines(year)
     except Exception as e:
