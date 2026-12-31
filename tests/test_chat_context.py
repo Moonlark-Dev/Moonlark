@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import importlib
 import json
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any, AsyncIterator, Optional
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
 def _make_session(session_id: str = "qq_1") -> Any:
@@ -570,10 +573,12 @@ async def test_archive_expired_contexts_writes_json(tmp_path: Any) -> None:
         patch.object(
             archive_module, "_archive_path", lambda session_id, index: tmp_path / f"{session_id}_{index}.json"
         ),
+        patch.object(archive_module, "_delete_expired_events", AsyncMock(return_value=3)),
     ):
         result = await archive_module.archive_expired_contexts()
 
     assert result.archived == [("qq_1", 2)]
+    assert result.deleted_events == 3
     assert deleted == [("qq_1", 2)]
     payload = json.loads((tmp_path / "qq_1_2.json").read_text(encoding="utf-8"))
     assert payload["session_id"] == "qq_1"
@@ -587,8 +592,67 @@ async def test_archive_skips_active_context() -> None:
         patch.object(archive_module, "_list_expired_contexts", AsyncMock(return_value=[("qq_1", 2)])),
         patch.object(archive_module, "_active_context_indexes", AsyncMock(return_value={"qq_1": 2})),
         patch.object(archive_module, "archive_context", AsyncMock()) as archive,
+        patch.object(archive_module, "_delete_expired_events", AsyncMock(return_value=0)),
     ):
         result = await archive_module.archive_expired_contexts()
 
     assert result.archived == []
+    assert result.deleted_events == 0
     archive.assert_not_awaited()
+
+
+async def test_archive_expired_contexts_deletes_expired_events(tmp_path: Any) -> None:
+    """归档 context 时直接删除早于截止时刻的 SessionEvent，较新的事件保留"""
+    archive_module = importlib.import_module("nonebot_plugin_chat.core.context_archive")
+    from nonebot_plugin_chat.models import ChatContextMessage, SessionEvent
+
+    engine = create_async_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(lambda sync_conn: ChatContextMessage.__table__.create(sync_conn))
+        await conn.run_sync(lambda sync_conn: SessionEvent.__table__.create(sync_conn))
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def fake_get_session() -> AsyncIterator[AsyncSession]:
+        async with factory() as db_session:
+            yield db_session
+
+    now = datetime.now()
+    old = now - timedelta(days=archive_module.ARCHIVE_AFTER_DAYS + 1)
+    async with factory() as db_session:
+        db_session.add_all(
+            [
+                _row(2, 0, "user", "旧消息", timestamp=old),
+                SessionEvent(
+                    session_id="qq_1",
+                    date=old.strftime("%Y-%m-%d"),
+                    content="{}",
+                    created_at=old,
+                    block_id=1,
+                ),
+                SessionEvent(
+                    session_id="qq_1",
+                    date=now.strftime("%Y-%m-%d"),
+                    content="{}",
+                    created_at=now,
+                    block_id=2,
+                ),
+            ],
+        )
+        await db_session.commit()
+
+    with (
+        patch.object(archive_module, "get_session", fake_get_session),
+        patch.object(archive_module, "_active_context_indexes", AsyncMock(return_value={})),
+        patch.object(
+            archive_module, "_archive_path", lambda session_id, index: tmp_path / f"{session_id}_{index}.json"
+        ),
+    ):
+        result = await archive_module.archive_expired_contexts(now=now)
+
+    assert result.archived == [("qq_1", 2)]
+    assert result.deleted_events == 1
+    async with factory() as db_session:
+        remaining = (await db_session.scalars(select(SessionEvent))).all()
+    assert [event.block_id for event in remaining] == [2]
+    await engine.dispose()

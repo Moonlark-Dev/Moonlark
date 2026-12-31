@@ -285,12 +285,15 @@ async def _reset_all_message_queues() -> None:
 
 @scheduler.scheduled_job("cron", hour=7, id="daily_context_archive")
 async def _archive_expired_contexts() -> None:
-    """每天上午 7 点归档超过三天的上下文（从数据库删除并落到本地 json）"""
+    """每天上午 7 点归档超过三天的上下文（从数据库删除并落到本地 json），同时清理过期的会话事件"""
     from ..context_archive import archive_expired_contexts
 
     result = await archive_expired_contexts()
-    if result.archived or result.failed:
-        logger.info(f"[ContextArchive] 已归档 {len(result.archived)} 个上下文，失败 {len(result.failed)} 个")
+    if result.archived or result.failed or result.deleted_events:
+        logger.info(
+            f"[ContextArchive] 已归档 {len(result.archived)} 个上下文，失败 {len(result.failed)} 个，"
+            f"删除过期会话事件 {result.deleted_events} 条",
+        )
 
 
 @get_driver().on_shutdown

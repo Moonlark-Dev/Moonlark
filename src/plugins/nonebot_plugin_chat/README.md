@@ -81,7 +81,8 @@
   超过 60 分钟 TTL 后下一条消息到来时，先按旧策略滑动窗口再重置上下文（新
   `context_index`）；如果上次请求之后已有新消息/事件进入上下文则不会重置，避免丢消息。
 - **归档**：每天 7:00 把最后一条消息超过三天的 context 从数据库搬到 LocalStore 的
-  json（`core/context_archive.py`）。
+  json（`core/context_archive.py`），并直接删除早于该截止时刻创建的 `SessionEvent`
+  会话事件摘要。
 
 ### Token Bucket 流控
 
