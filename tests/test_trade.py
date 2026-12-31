@@ -2335,6 +2335,50 @@ async def test_web_market_endpoint_hides_float_shares_and_skips_unregistered_hol
 
 
 @pytest.mark.asyncio
+async def test_web_market_endpoint_reads_values_before_session_closes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """回归：真实 ORM 会话退出后 MarketState/Holding 已分离，接口仍应正常返回快照值"""
+    from nonebot_plugin_orm import get_session
+    from sqlalchemy import delete
+
+    from nonebot_plugin_trade import web as trade_web
+    from nonebot_plugin_trade.models import Holding
+
+    now = datetime(2026, 11, 19, 10, 0)
+    user_id = FakeUser.user_id
+    state = make_state(price=12.5, day_open=11.0, prev_close=10.0, day=TRADE_DAY, last_tick_at=now)
+    holding = make_holding(
+        user_id=user_id,
+        shares=200,
+        frozen_shares=100,
+        cost_basis=2000.0,
+        last_active_day=TRADE_DAY,
+        daily_bought=100,
+    )
+    async with get_session() as setup_session:
+        await setup_session.merge(state)
+        await setup_session.merge(holding)
+        await setup_session.commit()
+
+    registered = _FakeWebUser(1250.0, registered=True, nickname="小满")
+    monkeypatch.setattr(trade_web, "get_user", AsyncMock(return_value=registered))
+    monkeypatch.setattr(trade_web, "now_local", lambda: now)
+
+    try:
+        result = await trade_web.get_trade_market(timeframe="5m", limit=None, user_id=user_id)
+        assert result["market"]["price"] == pytest.approx(12.5)
+        assert result["market"]["day"] == "2026-11-19"
+        assert result["account"] is not None
+        assert result["account"]["nickname"] == "小满"
+        assert result["account"]["shares"] == 200
+        assert result["account"]["sellable"] == 100
+        assert result["account"]["cost_basis"] == pytest.approx(2000.0)
+    finally:
+        async with get_session() as cleanup_session:
+            await cleanup_session.execute(delete(Holding).where(Holding.user_id == user_id))
+            await cleanup_session.commit()
+
+
+@pytest.mark.asyncio
 async def test_web_buy_and_sell_endpoints_execute_and_handle_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
