@@ -32,6 +32,10 @@ def get_current_time_segment_name() -> Literal["morning", "afternoon", "night", 
 GreetingKey = Literal["morning", "afternoon", "night"]
 GreetingCountKey = Literal["morning_count", "afternoon_count", "night_count"]
 
+# 每个时段第一次成功打招呼的好感度奖励（展示值 +0.1，三个时段合计最多 +0.3/天）。
+# 一天里真正的主线是签到（+1）和 chat 评价（最多 +1），打招呼只是零头。
+AT_GREETING_FAV = 0.0001
+
 
 class AtGreetingsData(TypedDict):
     updated_day: int
@@ -93,7 +97,7 @@ async def _(event: Event, user_id: str = get_user_id(), session_id: str = get_gr
         await lang.send(f"at.special.{time_segment_name}", user_id)
         if not at_data["greetings"][cast(GreetingKey, time_segment_name)]:
             at_data["greetings"][cast(GreetingKey, time_segment_name)] = True
-            await user.add_fav(0.0002)
+            await user.add_fav(AT_GREETING_FAV)
     elif at_data["greetings"][cast(GreetingCountKey, f"{time_segment_name}_count")] >= 20 and random.random() <= 0.05:
         await lang.send("at.busy", user_id)
     else:

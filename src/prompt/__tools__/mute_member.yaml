@@ -1,0 +1,18 @@
+description: |
+  禁言指定群成员（需要群管理功能已开启，且 Moonlark 是群管理员）。
+
+  用于处理群成员的刷屏、广告、辱骂等违规行为。禁言期间该成员无法在群里发言。
+  禁言有最长时长限制（30 天），到时间自动解除，也可以用 `unmute_member` 提前解禁。
+  如果只是想劝对方停止某个话题，优先用 `send_message` 沟通，不要滥用禁言。
+
+  只有当你要禁言的群友在当前会话中出现过、你能确认对方昵称时才调用；
+  模型无法通过此工具禁言自己或群主/管理员。
+parameters:
+  - name: nickname
+    description: "要禁言的群友昵称（当前会话中显示的昵称，不含 @）。"
+    type: string
+    required: true
+  - name: duration_minutes
+    description: "禁言时长（分钟），默认 10 分钟，最长 43200 分钟（30 天）。"
+    type: integer
+    required: false

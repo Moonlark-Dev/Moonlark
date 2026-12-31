@@ -18,6 +18,7 @@ async def _render_chat_prompt(**overrides: object) -> str:
         "is_private": True,
         "session_nickname": "小明",
         "interaction_mode": "standard",
+        "private_face_to_face": False,
     }
     kwargs.update(overrides)
     return await get_message_text("chat.md.jinja", **kwargs)
@@ -69,6 +70,19 @@ async def test_private_prompt_allows_bracketed_actions() -> None:
 
     assert "允许用括号简短地描述自己的动作" in text
     assert "除非接到明确的要求，不要在消息中描述你的动作" not in text
+
+
+@pytest.mark.asyncio
+async def test_face_to_face_switches_private_wording() -> None:
+    """private_face_to_face 开启时换成面对面场景，不残留屏幕/宿舍措辞"""
+    text = await _render_chat_prompt(private_face_to_face=True)
+
+    assert "当前处于「面对面」场景" in text
+    assert "当前处于「私聊」场景" not in text
+    assert "（小跑着凑到你面前）" in text
+    assert "（小跑着凑到屏幕前）" not in text
+    assert "你们此刻就在一起" in text
+    assert "在学校宿舍或外头没回家" not in text
 
 
 @pytest.mark.asyncio
@@ -266,5 +280,59 @@ async def test_intimate_beta_flag_is_false_without_adapter_user_id(monkeypatch: 
 
     processor = _FakeProcessor("private")
     enabled = await MessageProcessor.is_intimate_interaction_prompt_beta_enabled(processor)  # type: ignore[arg-type]
+
+    assert enabled is False
+
+
+@pytest.mark.asyncio
+async def test_face_flag_reads_setting_from_main_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """private_face_to_face 与 intimate beta 一样按主账号读取"""
+    from nonebot_plugin_chat.core import processor as processor_module
+    from nonebot_plugin_chat.core.processor import MessageProcessor
+
+    seen: dict[str, object] = {}
+
+    async def fake_get_main_account(user_id: str) -> str:
+        seen["mapped_from"] = user_id
+        return "main-account"
+
+    class _User:
+        def get_config_key(self, key: str, default: object = None) -> object:
+            seen["key"] = key
+            seen["default"] = default
+            return True
+
+    async def fake_get_user(user_id: str) -> object:
+        seen["user_id"] = user_id
+        return _User()
+
+    monkeypatch.setattr(processor_module, "get_main_account", fake_get_main_account)
+    monkeypatch.setattr(processor_module, "get_user", fake_get_user)
+
+    processor = _FakeProcessor("private", "openid-1")
+    enabled = await MessageProcessor.is_private_face_to_face_enabled(processor)  # type: ignore[arg-type]
+
+    assert enabled is True
+    assert seen == {
+        "mapped_from": "openid-1",
+        "user_id": "main-account",
+        "key": "private_face_to_face",
+        "default": False,
+    }
+
+
+@pytest.mark.asyncio
+async def test_face_flag_is_false_in_group_without_touching_db(monkeypatch: pytest.MonkeyPatch) -> None:
+    """群聊不读 face_to_face 设置，直接返回 False"""
+    from nonebot_plugin_chat.core import processor as processor_module
+    from nonebot_plugin_chat.core.processor import MessageProcessor
+
+    async def fake_get_user(user_id: str) -> object:
+        raise AssertionError(f"群聊不应读取该设置（尝试读取 {user_id}）")
+
+    monkeypatch.setattr(processor_module, "get_user", fake_get_user)
+
+    processor = _FakeProcessor("group", "123456")
+    enabled = await MessageProcessor.is_private_face_to_face_enabled(processor)  # type: ignore[arg-type]
 
     assert enabled is False

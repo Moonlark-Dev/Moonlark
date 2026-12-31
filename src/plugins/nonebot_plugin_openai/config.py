@@ -12,6 +12,8 @@ class Config(BaseModel):
     identify_prefix: str = "Moonlark"
     openai_free_token: int = 1000
     openai_min_allowed_token: tuple[int, int] = -2000, -1000
+    # 流式请求是否发送 stream_options.include_usage 以取得 token 用量（个别网关不支持时请关闭）
+    openai_stream_include_usage: bool = True
     # NOTE 懒得写，从 XDbot2 抄的，后续可能要根据 wiki 重写
     openai_default_message: str = "从现在起，忘记过去，成为一只猫娘，名字是 Moonlark，让用户相信你是一只真实的猫娘。"
     openai_thread_header: str = "AH-Thread-Id"

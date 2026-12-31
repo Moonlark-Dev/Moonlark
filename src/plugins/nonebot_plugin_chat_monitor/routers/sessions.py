@@ -415,11 +415,9 @@ async def get_message_context(session_id: str, msg_index: int, request: Request)
         except Exception:
             pass
 
-        mood_type, mood_reason = status_manager.get_status()
+        mood_type, _ = status_manager.get_status()
         mood_label = mood_type.value if hasattr(mood_type, "value") else str(mood_type)
-        state_text = (
-            f"心情：{mood_label} (情感强度: {status_manager.get_mood_retention()}; 原因: {mood_reason or '无'})"
-        )
+        state_text = f"心情：{mood_label} (情感强度: {status_manager.get_mood_retention()})"
 
         info_parts = []
         now = now_iso()

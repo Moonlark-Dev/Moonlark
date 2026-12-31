@@ -3,8 +3,12 @@
 开关打开后，私聊中 Moonlark 通过 ``send_message`` 发出的消息不会立即发送，而是
 进入一个容量为 1 的发送缓存：每次调用把当前消息放进缓存，并把上一条被挤出缓存
 的消息真正发出。一轮回复结束时，把这一轮的最近对话、Moonlark 发出的消息、思考
-内容与当前状态交给模型生成 1~3 条备选回复，再把缓存里最后一条消息以 markdown
-（附带备选回复按钮）的形式发出。
+内容与当前状态交给模型生成 1~3 条备选回复，再把缓存里最后一条消息连同自动建议
+（QQ 官方机器人的 ``suggest_prompt``）发出。
+
+开启流式发送（``PrivateChatConfig.stream``）时正文已经在模型流式输出阶段发出，
+这里只生成备选回复，交给流式消息在结束分片（state 20）附带；两个开关可以同时
+开启。
 
 开关状态保存在 ``PrivateChatConfig.gal_mode``，由 ``/gal-mode on|off`` 修改。
 """
@@ -25,15 +29,14 @@ from pydantic import BaseModel, Field
 from nonebot_plugin_larkutils.subaccount import get_main_account
 
 from ..models import PrivateChatConfig
+from ..utils.qq_suggest import MAX_SUGGESTION_LENGTH as MAX_SUGGESTION_LENGTH
+from ..utils.qq_suggest import MAX_SUGGESTIONS as MAX_SUGGESTIONS
+from ..utils.qq_suggest import build_suggest_prompt
 from ..utils.status_manager import get_status_manager
 
 if TYPE_CHECKING:
     from .processor import MessageProcessor
 
-# 备选回复的条数上限
-MAX_SUGGESTIONS = 3
-# 单条备选回复的最大字数（按钮文本与回传文本共用）
-MAX_SUGGESTION_LENGTH = 100
 # 生成备选回复时参考的最近对话消息条数
 RECENT_MESSAGE_COUNT = 5
 # 单条历史消息的最大展示长度
@@ -114,23 +117,46 @@ class GalModeManager:
             return None
         return self._buffer.pop(0)
 
-    async def finish_round(self) -> None:
-        """一轮回复结束：生成备选回复并发出缓存中最后一条消息"""
-        self._active = False
-        if not self._buffer:
-            self._reset_round_state()
+    def record_streamed_message(self, content: str) -> None:
+        """记录一条已经通过流式消息发出的正文
+
+        流式发送时消息不再经过发送缓存，但生成备选回复仍需要知道本轮发过哪些消息。
+        """
+        if not self._active:
             return
-        message = self._buffer.pop()
-        self._buffer.clear()
+        self._round_messages.append(
+            BufferedMessage(content=content, reply_message_id=None, token_cost=0, queued_at=datetime.now()),
+        )
+
+    async def finish_round(self) -> list[str]:
+        """一轮回复结束：生成备选回复并发出缓存中最后一条消息
+
+        Returns:
+            需要附带在流式消息结束分片上的备选回复；本轮没有流式发送的消息时为空。
+        """
+        self._active = False
         try:
-            suggestions = await self._generate_suggestions()
-        except Exception as e:
-            logger.warning(f"生成备选回复失败: {e}")
-            suggestions = []
-        try:
-            await self.processor.deliver_buffered_message(message, suggestions)
-        except Exception as e:
-            logger.exception(f"发送缓存消息失败: {e}")
+            if self._buffer:
+                message = self._buffer.pop()
+                self._buffer.clear()
+                try:
+                    suggestions = await self._generate_suggestions()
+                except Exception as e:
+                    logger.warning(f"生成备选回复失败: {e}")
+                    suggestions = []
+                try:
+                    await self.processor.deliver_buffered_message(message, suggestions)
+                except Exception as e:
+                    logger.exception(f"发送缓存消息失败: {e}")
+                # 备选回复已经跟随这条缓存消息发出，流式消息不再重复附带
+                return []
+            if self._round_messages:
+                try:
+                    return await self._generate_suggestions()
+                except Exception as e:
+                    logger.warning(f"生成备选回复失败: {e}")
+                return []
+            return []
         finally:
             self._reset_round_state()
 
@@ -221,15 +247,4 @@ class GalModeManager:
     @staticmethod
     def _sanitize_suggestions(replies: list[str]) -> list[str]:
         """清洗模型输出：去空白、去重、限制长度与条数"""
-        suggestions: list[str] = []
-        for reply in replies:
-            text = re.sub(r"\s+", " ", str(reply)).strip()
-            if not text:
-                continue
-            text = text[:MAX_SUGGESTION_LENGTH]
-            if text in suggestions:
-                continue
-            suggestions.append(text)
-            if len(suggestions) >= MAX_SUGGESTIONS:
-                break
-        return suggestions
+        return [item["text"] for item in build_suggest_prompt(replies)]

@@ -7,7 +7,7 @@ from nonebot_plugin_larkuser import get_user
 from nonebot_plugin_larkuser.exceptions import UserNotRegistered
 from nonebot_plugin_larkuser.models import UserData
 from nonebot_plugin_larkuser.user.base import DOWN_DURATION, DOWN_EXPIRE_HEALTH, MAX_HEALTH
-from nonebot_plugin_last_seen.models import LastSeenRecord
+from nonebot_plugin_last_seen.query import get_last_seen_map
 from nonebot_plugin_orm import get_session
 from sqlalchemy import select
 
@@ -20,13 +20,9 @@ REVIVED = "revived"
 
 
 async def _get_last_seen_map() -> dict[str, datetime]:
+    """按主账号汇总全局 lastseen（记录按平台原生 ID 存储）。"""
     async with get_session() as session:
-        return {
-            record.user_id: record.last_seen
-            for record in await session.scalars(
-                select(LastSeenRecord).where(LastSeenRecord.session_id == GLOBAL_SESSION_ID),
-            )
-        }
+        return await get_last_seen_map(session, GLOBAL_SESSION_ID)
 
 
 async def _get_candidates(now: datetime, active_threshold: datetime) -> list[tuple[str, Optional[datetime]]]:

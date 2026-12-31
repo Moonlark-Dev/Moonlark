@@ -8,7 +8,11 @@ from ....lang import lang
 
 class DriedFish(GiftItem):
 
-    fav_value: float = 0.00015
+    # 商店售价 200vi；1 展示值约合 100vi，故为 +2。
+    fav_value: float = 0.002
+    # 商城礼物六种共享每天 1 件上限，避免高余额玩家一天内集中兑换好感度。
+    daily_gift_limit: int = 1
+    daily_gift_group: str = "shop"
 
     def setupLang(self) -> None:
         self.lang = lang

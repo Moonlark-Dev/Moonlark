@@ -12,8 +12,12 @@ https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_stream
 
 只有 QQ 官方机器人的私聊（能拿到被动回复用的 ``msg_id``）才会真正分片发送；
 其它适配器或场景仍按普通方式发送消息。开关状态保存在
-``PrivateChatConfig.stream``，由 ``/chat stream on|off`` 修改；它与私聊备选回复
-（``PrivateChatConfig.gal_mode``）互斥，指令层保证不会同时开启。
+``PrivateChatConfig.stream``，由 ``/chat stream on|off`` 修改。
+
+它与私聊备选回复（``PrivateChatConfig.gal_mode``）可以同时开启：自动建议支持
+附加在流式消息的最后一片（``input_state=20`` 且携带 ``suggest_prompt``，此时不
+再发送 ``input_state=10``）。开启备选回复时，最后一条流式消息的收尾会等到本轮
+生成完备选回复后再发送。
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from nonebot_plugin_orm import get_session
 
 from ..models import PrivateChatConfig
 from ..utils.provider import get_model_provider
+from ..utils.qq_suggest import build_suggest_prompt
 
 if TYPE_CHECKING:
     from .processor import MessageProcessor
@@ -150,13 +155,24 @@ class QQStreamMessageSender:
         self.index = 0
         self.closed = False
 
-    async def send(self, content: str, *, final: bool = False) -> Optional[str]:
-        """发送一个分片，返回流式消息 ID（首片响应里生成）"""
+    async def send(
+        self,
+        content: str,
+        *,
+        final: bool = False,
+        suggest_prompt: Optional[list[dict[str, str]]] = None,
+    ) -> Optional[str]:
+        """发送一个分片，返回流式消息 ID（首片响应里生成）
+
+        携带自动建议时结束片使用 ``input_state=20``；按平台要求此时不能先发
+        ``input_state=10``，建议只在结束片上给出。
+        """
         if self.closed:
             return self.stream_msg_id
+        input_state = (20 if suggest_prompt else 10) if final else 1
         payload: dict[str, Any] = {
             "input_mode": "replace",
-            "input_state": 10 if final else 1,
+            "input_state": input_state,
             "index": self.index,
             "content_type": "text",
             "content_raw": content,
@@ -166,6 +182,8 @@ class QQStreamMessageSender:
             payload["msg_seq"] = self.msg_seq
         if self.stream_msg_id:
             payload["stream_msg_id"] = self.stream_msg_id
+        if final and suggest_prompt:
+            payload["suggest_prompt"] = suggest_prompt
         data = await request_stream_message(self.bot, self.openid, payload)
         self.index += 1
         if self.stream_msg_id is None:
@@ -192,6 +210,8 @@ class _StreamedCall:
     last_send_at: float = 0.0
     completed: bool = False
     failed: bool = False
+    # 工具已经拿到这条流式消息的 ID（延迟收尾时避免重复归还）
+    consumed: bool = False
 
 
 class StreamModeManager:
@@ -209,6 +229,10 @@ class StreamModeManager:
         self._calls: dict[int, _StreamedCall] = {}
         # (原始正文, 实际发送正文, 消息 ID)：工具真正执行时据此跳过重复发送
         self._streamed: list[tuple[str, str, str]] = []
+        # 本轮开启备选回复时要给最后一条流式消息附带自动建议，结束片推迟到本轮结束
+        self._defer_finalization = False
+        # 正文已发完但还没发结束片的消息（最多保留最后一条）
+        self._pending: list[_StreamedCall] = []
 
     @property
     def session(self) -> Any:
@@ -293,9 +317,16 @@ class StreamModeManager:
             if streamed_content == content:
                 self._streamed.pop(index)
                 return message_id
+        # 延迟收尾的流式消息：工具执行时先返回消息 ID，结束片等本轮结束再发
+        for call in self._pending:
+            if call.name == SEND_MESSAGE_TOOL and not call.failed and not call.consumed and call.content == content:
+                if call.sender is None:
+                    continue
+                call.consumed = True
+                return call.sender.stream_msg_id or ""
         # 部分 Provider 不发送 finish_reason 分片：工具执行时才发现调用还没收尾，
         # 这里用完整正文补发结束分片，避免真的再发一遍普通消息
-        for call in self._calls.values():
+        for call in list(self._calls.values()):
             if (
                 call.name == SEND_MESSAGE_TOOL
                 and not call.completed
@@ -303,21 +334,33 @@ class StreamModeManager:
                 and call.sender is not None
                 and call.content == content
             ):
+                if self._defer_finalization:
+                    # 开启备选回复时先不收尾，等本轮结束再决定是否附带自动建议
+                    call.consumed = True
+                    self._calls.pop(call.index, None)
+                    self._pending.append(call)
+                    return call.sender.stream_msg_id or ""
                 await self._send_fragment(call, content, final=True)
                 if call.completed:
                     return call.sender.stream_msg_id or ""
         return None
 
-    async def finish_round(self) -> None:
-        """一轮结束：收尾尚未结束的流式消息并清理状态"""
+    async def finish_round(self, suggestions: list[str] | None = None) -> None:
+        """一轮结束：收尾尚未结束的流式消息并清理状态
+
+        Args:
+            suggestions: 本轮备选回复；最后一条流式消息会以 ``input_state=20``
+                携带自动建议结束，没有备选回复时按 ``input_state=10`` 收尾。
+        """
         await self._finalize_calls()
+        await self._finalize_pending(suggestions or [])
         self._reset_round_state()
 
     async def abort_round(self) -> None:
         """本轮被主动停止或超时：尽力收尾已发送的流式消息，避免用户一直看到生成中"""
         try:
             # 停止指令不应该被网络请求拖住：收尾最多等 3 秒
-            await asyncio.wait_for(self._finalize_calls(), timeout=3)
+            await asyncio.wait_for(self._finalize_all(), timeout=3)
         except Exception as e:  # pragma: no cover - 收尾失败不影响停止流程
             logger.warning(f"收尾流式消息失败: {e}")
         self._reset_round_state()
@@ -362,6 +405,9 @@ class StreamModeManager:
         call.content = content
         formatted = await self._format_content(content)
         if call.sender is None:
+            if self._pending:
+                # 新的消息开始，上一条延迟收尾的消息不再是本轮最后一条
+                await self._finalize_pending([])
             call.sender = QQStreamMessageSender(self.session.bot, self._openid, self._reply_message_id, self._msg_seq)
             await self._send_fragment(call, content, formatted=formatted)
             return
@@ -387,6 +433,7 @@ class StreamModeManager:
         *,
         formatted: Optional[str] = None,
         final: bool = False,
+        suggest_prompt: Optional[list[dict[str, str]]] = None,
     ) -> None:
         if call.sender is None or call.failed:
             return
@@ -394,7 +441,7 @@ class StreamModeManager:
         if not text:
             return
         try:
-            message_id = await call.sender.send(text, final=final)
+            message_id = await call.sender.send(text, final=final, suggest_prompt=suggest_prompt)
         except Exception as e:
             logger.warning(f"流式发送消息分片失败，本轮改为普通发送: {e}")
             call.failed = True
@@ -403,15 +450,55 @@ class StreamModeManager:
         call.last_send_at = time.monotonic()
         if final:
             call.completed = True
-            self._streamed.append((content, text, message_id or ""))
+            if not call.consumed:
+                self._streamed.append((content, text, message_id or ""))
 
     async def _finalize_calls(self) -> None:
-        """给本轮所有尚未结束的 ``send_message`` 调用发送结束分片"""
-        for call in list(self._calls.values()):
+        """给本轮所有尚未结束的 ``send_message`` 调用发送结束分片
+
+        开启备选回复时把最后一条消息留到本轮结束，其余消息照常收尾。
+        """
+        calls = list(self._calls.values())
+        self._calls.clear()
+        deferred: Optional[_StreamedCall] = None
+        if self._defer_finalization:
+            for call in reversed(calls):
+                if (
+                    call.name == SEND_MESSAGE_TOOL
+                    and not call.failed
+                    and not call.completed
+                    and call.sender is not None
+                    and call.content
+                ):
+                    deferred = call
+                    break
+        for call in calls:
             if call.failed or call.completed or call.sender is None or not call.content:
                 continue
+            if call is deferred:
+                self._pending.append(call)
+                continue
             await self._send_fragment(call, call.content, final=True)
-        self._calls.clear()
+
+    async def _finalize_pending(self, suggestions: list[str]) -> None:
+        """收尾延迟结束的流式消息；最后一条可携带自动建议
+
+        备选回复只附加在最后一条消息上；没有备选回复时按普通结束片
+        （``input_state=10``）收尾。
+        """
+        pending = list(self._pending)
+        if not pending:
+            return
+        self._pending.clear()
+        suggest_prompt = build_suggest_prompt(suggestions) or None
+        for index, call in enumerate(pending):
+            prompt = suggest_prompt if index == len(pending) - 1 else None
+            await self._send_fragment(call, call.content, final=True, suggest_prompt=prompt)
+
+    async def _finalize_all(self) -> None:
+        """收尾所有流式消息（不附带自动建议，用于停止本轮）"""
+        await self._finalize_calls()
+        await self._finalize_pending([])
 
     async def _load_enabled(self) -> bool:
         """读取当前私聊用户的开关状态（群聊恒为关闭，没有记录时默认关闭）"""
@@ -427,10 +514,8 @@ class StreamModeManager:
                 if config is None:
                     # 私聊流式发送是实验性功能，默认关闭：还没有配置记录的用户视为关闭
                     return False
-                if config.gal_mode:
-                    # 历史数据或异常情况下两者同时为真时，让备选回复优先，避免重复发送
-                    logger.warning(f"用户 {user_id} 同时开启了流式发送与私聊备选回复，本轮按备选回复处理")
-                    return False
+                # 备选回复与流式发送可以同时开启：自动建议附加在最后一条流式消息上
+                self._defer_finalization = bool(config.gal_mode)
                 return bool(config.stream)
         except Exception as e:
             logger.warning(f"读取私聊流式发送开关失败: {e}")
@@ -451,5 +536,7 @@ class StreamModeManager:
         self._openid = ""
         self._reply_message_id = ""
         self._msg_seq = None
+        self._defer_finalization = False
         self._calls.clear()
+        self._pending.clear()
         self._streamed.clear()

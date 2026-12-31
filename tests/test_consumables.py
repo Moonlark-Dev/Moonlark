@@ -102,10 +102,12 @@ async def test_cake_heals_full(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_gift_item_daily_limit_default() -> None:
+async def test_shop_gift_daily_limit() -> None:
     from nonebot_plugin_items.items.moonlark.gifts.dried_fish import DriedFish
 
-    assert DriedFish.daily_gift_limit == 0
+    assert DriedFish.daily_gift_limit == 1
+    # 六种商城礼物共享同一个每日上限分组，而不是每种各算一次
+    assert DriedFish.daily_gift_group == "shop"
 
 
 @pytest.mark.asyncio

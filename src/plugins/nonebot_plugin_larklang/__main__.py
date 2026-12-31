@@ -8,6 +8,7 @@ from typing import NoReturn
 from nonebot import get_driver, get_plugin_by_module_name, get_plugin_config
 from nonebot.matcher import Matcher
 from nonebot_plugin_larkutils import parse_special_user_id
+from nonebot_plugin_larkutils.command import get_command_prefix
 from .config import Config
 from .exceptions import *
 from .loader import LangLoader
@@ -16,7 +17,7 @@ from nonebot_plugin_orm import get_session, AsyncSession
 
 languages: dict[str, LanguageData] = {}
 config = get_plugin_config(Config)
-builtin_format = {"__prefix__": config.command_prefix or config.command_start[0]}
+builtin_format = {"__prefix__": get_command_prefix()}
 
 
 @get_driver().on_startup
@@ -76,7 +77,8 @@ def get_text(language: Optional[str], plugin: str, key: str, *args, **kwargs) ->
     text = random.choice(texts)  # nosec B311
     try:
         return remove_trailing_blank_lines(text.format(*args, **kwargs, **builtin_format))
-    except IndexError:
+    except (IndexError, KeyError):
+        # 位置/关键字参数与占位符风格不匹配时回退到原文，避免异常被 nonebot 吞掉导致整条指令无响应
         return remove_trailing_blank_lines(text)
 
 

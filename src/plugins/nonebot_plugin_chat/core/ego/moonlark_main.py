@@ -9,7 +9,7 @@
 
 import asyncio
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Iterable, Optional
 
 from nonebot import logger
 from nonebot_plugin_apscheduler import scheduler
@@ -21,7 +21,7 @@ from ...lang import lang
 from ...models import AgentEvent, DiaryPost, DiaryProcessResponse, PrivateChatSession
 from ...utils.status_manager import get_status_manager
 from .blog_writer import BlogWriter
-from .event_collector import event_collector, format_events_only
+from .event_collector import event_collector, format_events_only, get_event_forget_before
 from .planner import Planner
 from .proactive_chat_ctrl import ProactiveChatController
 from .sleep_controller import SleepController
@@ -50,8 +50,19 @@ class MoonlarkMain:
         scheduler.scheduled_job("cron", hour=2, minute=0, id="blog_writer_daily")(self.run_before_sleep)
         scheduler.scheduled_job("cron", hour=2, minute=0, id="blog_writer_daily")(self.run_before_sleep)
 
-    async def get_relevant_notes(self) -> str:
-        from ...utils.note_manager import NoteManager
+    async def get_relevant_notes(
+        self,
+        context_text: Optional[str] = None,
+        candidate_nicknames: Optional[Iterable[str]] = None,
+    ) -> str:
+        """获取跨会话备忘录文本
+
+        不传 ``context_text`` 时返回全部非私密备忘录（planner 等使用）。传入时按主动私聊
+        决策的规则筛选：``context_text`` 是发给决策的上下文（不含 system 消息），
+        ``candidate_nicknames`` 是本次候选人昵称，规则见
+        :func:`nonebot_plugin_chat.utils.note_manager.note_matches_proactive_chat`。
+        """
+        from ...utils.note_manager import NoteManager, note_matches_proactive_chat
 
         try:
             note_manager = NoteManager("moonlark_main")
@@ -59,6 +70,10 @@ class MoonlarkMain:
 
             if not notes:
                 return "暂无备忘录。"
+
+            if context_text is not None:
+                candidates = list(candidate_nicknames or ())
+                notes = [note for note in notes if note_matches_proactive_chat(note, context_text, candidates)]
 
             lines = []
             for note in notes:
@@ -256,7 +271,9 @@ class MoonlarkMain:
         """获取会话初始化时需要的上下文"""
         parts = []
 
-        events = await event_collector.get_session_events(session_id)
+        # 用户执行 /chat reset 后，重置前的事件摘要不再注入新上下文；没有游标时不过滤
+        forget_before = await get_event_forget_before(session_id)
+        events = await event_collector.get_session_events(session_id, since=forget_before)
         if events:
             event_texts = []
             now = datetime.now()

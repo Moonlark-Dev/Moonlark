@@ -284,6 +284,36 @@ async def test_ask_retries_on_network_or_5xx_but_not_on_400(monkeypatch: pytest.
     assert len(fake_400.calls) == 1
 
 
+def test_decision_proxy_setting_parses_true_false_and_url() -> None:
+    """DECISION_PROXY 支持 true/false 开关或直接填写代理地址"""
+    from nonebot_plugin_decision.config import Config
+
+    assert Config().decision_proxy is True
+    assert Config(decision_proxy="true").decision_proxy is True
+    assert Config(decision_proxy=" TRUE ").decision_proxy is True
+    assert Config(decision_proxy="false").decision_proxy is False
+    assert Config(decision_proxy=" False ").decision_proxy is False
+    assert Config(decision_proxy="http://127.0.0.1:7890").decision_proxy == "http://127.0.0.1:7890"
+
+
+def test_resolve_proxy_uses_setu_proxy_or_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    """True 时读取 SETU_PROXY，字符串时原样使用，False 时不使用代理"""
+    from nonebot_plugin_decision.config import config, resolve_proxy
+
+    monkeypatch.setenv("SETU_PROXY", "http://127.0.0.1:7891")
+    monkeypatch.setattr(config, "decision_proxy", True)
+    assert resolve_proxy() == "http://127.0.0.1:7891"
+
+    monkeypatch.delenv("SETU_PROXY", raising=False)
+    assert resolve_proxy() is None
+
+    monkeypatch.setattr(config, "decision_proxy", "socks5://127.0.0.1:1080")
+    assert resolve_proxy() == "socks5://127.0.0.1:1080"
+
+    monkeypatch.setattr(config, "decision_proxy", False)
+    assert resolve_proxy() is None
+
+
 async def test_real_lang_helper_resolves_decision_yaml() -> None:
     """不打桩 lang.text，验证 LangHelper 能从 src/lang/zh_hans/decision.yaml 解析出提示词"""
     from nonebot_plugin_decision import build_payload, choice, lang_ref, noul

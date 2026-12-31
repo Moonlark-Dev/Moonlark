@@ -25,6 +25,16 @@ if TYPE_CHECKING:
 SLEEP_THRESHOLD = 0.75
 WAKE_THRESHOLD = 0.35
 
+# interest 对困倦度的影响（只降不升）：
+# - 最大偏移 0.45：深夜基础困倦度最高约 0.82，减 0.45 后仍约 0.37（高于唤醒阈值 0.35），
+#   且 99% 困倦度最多降到约 54%，不会出现「99% → 1%」的极端情况；
+# - 每轮满权重、满兴趣的回复最多贡献最大偏移的 20%（私聊高好感单轮约 8~11%），
+#   配合会话权重的逐次衰减，连续强调兴趣也只是缓慢降低困倦度；
+# - 偏移本身 30 分钟半衰期，停止聊感兴趣的话题后会逐渐恢复困意。
+MAX_INTEREST_RELIEF = 0.45
+INTEREST_RELIEF_PER_ROUND = 0.20
+INTEREST_RELIEF_HALF_LIFE = 1800
+
 
 class SleepController:
     def __init__(self, moonlark_main: "MoonlarkMain"):
@@ -36,6 +46,9 @@ class SleepController:
         self.last_message_time: datetime = datetime.now()
         self.last_reply_time: datetime = datetime.now()
         self.consecutive_replies: int = 0
+        # 兴趣回复带来的困倦度减免（>=0，随时间指数衰减）
+        self.interest_relief: float = 0.0
+        self._interest_relief_updated_at: datetime = datetime.now()
         self._sleep_tasks: set[asyncio.Task] = set()
         self._pending_sleep_tasks: set[asyncio.Task] = set()
 
@@ -53,23 +66,67 @@ class SleepController:
     def fatigue_factor(consecutive_replies: int) -> float:
         return min(1.0, consecutive_replies / 20.0)
 
+    def _decay_interest_relief(self, now: Optional[datetime] = None) -> None:
+        """按经过的时间衰减兴趣带来的困倦度减免"""
+        now = now or datetime.now()
+        elapsed = (now - self._interest_relief_updated_at).total_seconds()
+        if elapsed <= 0:
+            return
+        if self.interest_relief > 0:
+            self.interest_relief *= math.pow(0.5, elapsed / INTEREST_RELIEF_HALF_LIFE)
+        self._interest_relief_updated_at = now
+
     def calculate_sleepiness_index(self) -> float:
         now = datetime.now()
         hour = now.hour + now.minute / 60.0
         minutes_since_last = (now - self.last_message_time).total_seconds() / 60.0
+
+        self._decay_interest_relief(now)
 
         b = self.circadian(hour)
         s = self.silence_factor(minutes_since_last)
         f = self.fatigue_factor(self.consecutive_replies)
         epsilon = random.uniform(-0.02, 0.02)
 
-        self.tiredness = max(0.0, min(1.0, b + 0.50 * s + 0.50 * f + epsilon))
+        base_tiredness = max(0.0, min(1.0, b + 0.50 * s + 0.50 * f + epsilon))
+        self.tiredness = max(0.0, min(1.0, base_tiredness - self.interest_relief))
 
         logger.debug(
             f"[SleepController] hour={hour:.1f} B={b:.3f} S={s:.3f} "
-            f"F={f:.3f} ε={epsilon:.4f} → tiredness={self.tiredness:.4f}",
+            f"F={f:.3f} ε={epsilon:.4f} relief={self.interest_relief:.3f} → tiredness={self.tiredness:.4f}",
         )
         return self.tiredness
+
+    async def handle_interest_reply(self, session, interest: Optional[float]) -> float:
+        """每轮回复判定后，按本轮兴趣度降低困倦度（只降低、不增加）
+
+        权重来自当前会话（私聊 > 群聊，高好感度更高；连续使用会衰减），
+        偏移累计到 ``interest_relief`` 并受 ``MAX_INTEREST_RELIEF`` 限制。
+
+        Returns:
+            本轮实际增加的困倦度减免量
+        """
+        if interest is None:
+            return 0.0
+        consume_weight = getattr(session, "consume_interest_tiredness_weight", None)
+        if consume_weight is None:
+            return 0.0
+        interest = max(0.0, min(1.0, float(interest)))
+        weight = await consume_weight()
+        if interest <= 0 or weight <= 0:
+            return 0.0
+        delta = MAX_INTEREST_RELIEF * INTEREST_RELIEF_PER_ROUND * interest * weight
+        if delta <= 0:
+            return 0.0
+        now = datetime.now()
+        self._decay_interest_relief(now)
+        self.interest_relief = min(MAX_INTEREST_RELIEF, self.interest_relief + delta)
+        self.calculate_sleepiness_index()
+        logger.debug(
+            f"[SleepController] 兴趣回复: interest={interest:.2f} weight={weight:.3f} "
+            f"delta={delta:.3f} relief={self.interest_relief:.3f} tiredness={self.tiredness:.3f}",
+        )
+        return delta
 
     async def handle_mention(
         self, chat_context: list, session_name: str = "", nickname: str = "", session_id: str = ""
@@ -119,6 +176,8 @@ class SleepController:
     async def handle_tired(self) -> None:
         self.sleep_state = True
         self.sleep_begin_time = datetime.now()
+        self.interest_relief = 0.0
+        self._interest_relief_updated_at = datetime.now()
         self.moonlark_main.state["sleep_mode"] = True
         self.moonlark_main.state["injected_note_ids"] = []
         logger.info("[SleepController] 进入睡眠模式")
@@ -174,6 +233,8 @@ class SleepController:
         self.sleep_begin_time = None
         self.tiredness = 0.0
         self.consecutive_replies = 0
+        self.interest_relief = 0.0
+        self._interest_relief_updated_at = datetime.now()
         self.moonlark_main.state["sleep_mode"] = False
         if reason:
             logger.info(f"[SleepController] 已唤醒, 原因: {reason}")

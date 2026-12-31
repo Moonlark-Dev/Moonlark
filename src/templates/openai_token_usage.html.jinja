@@ -1,0 +1,59 @@
+{% extends base %}
+
+{% block header %}
+<style>
+  .usage-table {
+    font-size: 0.85rem;
+  }
+
+  .usage-table th,
+  .usage-table td {
+    white-space: nowrap;
+  }
+
+  .usage-table .usage-identify {
+    white-space: normal;
+    word-break: break-word;
+    max-width: 240px;
+  }
+
+  .usage-table .usage-total td {
+    font-weight: 600;
+  }
+</style>
+{% endblock header %}
+
+{% block body %}
+{% if not view.has_data %}
+<p class="text-muted">{{ view.empty }}</p>
+{% else %}
+{% for window in view.windows %}
+<h4 class="mt-4">{{ window.title }}</h4>
+<div class="table-responsive">
+  <table class="table table-sm table-striped usage-table">
+    <thead>
+      <tr>
+        {% for header in view.headers %}
+        <th>{{ header }}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in window.rows %}
+      <tr>
+        {% for cell in row %}
+        <td{% if loop.first %} class="usage-identify"{% endif %}>{{ cell }}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+      <tr class="usage-total">
+        {% for cell in window.total %}
+        <td>{{ cell }}</td>
+        {% endfor %}
+      </tr>
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+{% endif %}
+{% endblock body %}

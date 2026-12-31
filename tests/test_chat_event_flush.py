@@ -173,13 +173,15 @@ async def test_proactive_decide_flushes_before_reading_events() -> None:
 
     _, collector = _event_collector_singleton()
     calls: list[str] = []
+    excluded: list[set[str]] = []
 
     async def flush_pending() -> list[str]:
         calls.append("flush")
         return []
 
-    async def get_events_summary_since(cursor) -> str:
+    async def get_events_summary_since(cursor, exclude_session_ids=None) -> str:
         calls.append("events")
+        excluded.append(exclude_session_ids)
         return "事件摘要"
 
     moonlark_main = SimpleNamespace(
@@ -193,6 +195,11 @@ async def test_proactive_decide_flushes_before_reading_events() -> None:
         patch.object(collector, "get_decision_cursor", lambda: None),
         patch.object(collector, "advance_decision_cursor", lambda *args, **kwargs: None),
         patch.object(collector, "get_events_summary_since", AsyncMock(side_effect=get_events_summary_since)),
+        patch.object(
+            controller,
+            "_get_non_candidate_private_session_keys",
+            AsyncMock(return_value={"qq_user_not_candidate"}),
+        ),
         patch.object(ctrl_module, "get_messages", AsyncMock(return_value=[])),
         patch.object(ctrl_module, "fetch_json", AsyncMock(return_value=ProactiveDecision(skip=True))),
         patch.object(controller, "_get_recent_sends", AsyncMock(return_value="发送记录")),
@@ -200,5 +207,6 @@ async def test_proactive_decide_flushes_before_reading_events() -> None:
         decision = await controller._llm_decide({"u1": {"nickname": "小明", "fav": 0.5}})
 
     assert decision is not None and decision.skip
-    # 必须先补齐积压事件，再读取决策事件
+    # 必须先补齐积压事件，再读取决策事件，并把非候选私聊会话排除在事件之外
     assert calls == ["flush", "events"]
+    assert excluded == [{"qq_user_not_candidate"}]

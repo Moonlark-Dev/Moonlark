@@ -46,7 +46,7 @@ class QQGroupInfo(Model):
 
 
 class QQGroupMember(Model):
-    """QQ 官方 Bot 群成员缓存（来自 /v2/groups/{group_openid}/members）"""
+    """QQ 官方 Bot 群成员缓存（lastseen 中近 14 天在本群活跃的成员）"""
 
     __tablename__ = "nonebot_plugin_qq_group_member"
 

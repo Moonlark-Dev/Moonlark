@@ -30,11 +30,14 @@ _WAKE_TIME = datetime(2026, 11, 24, 8, 57, 16)
 async def rise_db(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[RiseSessionFactory, None]:
     """建立早起记录相关的内存数据库，并把插件模块的 get_session 指向它"""
     import nonebot_plugin_wakeuprank.__main__ as wakeuprank
+    from nonebot_plugin_larkutils.models import MainAccountMapping
+    from nonebot_plugin_last_seen.models import LastSeenRecord
 
     engine = create_async_engine("sqlite+aiosqlite://", echo=False)
     async with engine.begin() as conn:
         await conn.run_sync(wakeuprank.RiseData.__table__.create)
-        await conn.run_sync(wakeuprank.LastSeenRecord.__table__.create)
+        await conn.run_sync(LastSeenRecord.__table__.create)
+        await conn.run_sync(MainAccountMapping.__table__.create)
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     monkeypatch.setattr(wakeuprank, "get_session", lambda **_: factory())
@@ -152,18 +155,19 @@ async def test_record_rise_does_not_swallow_other_errors(
 async def test_valid_flag_follows_last_seen(rise_db: RiseSessionFactory) -> None:
     """一小时内活跃过的用户记一次无效记录，其余用户记为有效"""
     import nonebot_plugin_wakeuprank.__main__ as wakeuprank
+    from nonebot_plugin_last_seen.models import LastSeenRecord
     from nonebot_plugin_wakeuprank.constants import GLOBAL_SESSION_ID
 
     async with rise_db() as session:
         session.add(
-            wakeuprank.LastSeenRecord(
+            LastSeenRecord(
                 user_id="awake",
                 session_id=GLOBAL_SESSION_ID,
                 last_seen=_WAKE_TIME - timedelta(minutes=10),
             ),
         )
         session.add(
-            wakeuprank.LastSeenRecord(
+            LastSeenRecord(
                 user_id="asleep",
                 session_id=GLOBAL_SESSION_ID,
                 last_seen=_WAKE_TIME - timedelta(hours=2),
@@ -182,3 +186,47 @@ async def test_valid_flag_follows_last_seen(rise_db: RiseSessionFactory) -> None
         "asleep": True,
         "newcomer": True,
     }
+
+
+@pytest.mark.asyncio
+async def test_valid_flag_aggregates_platform_accounts(rise_db: RiseSessionFactory) -> None:
+    """按平台账号写入的 lastseen 会按主账号汇总后再判定 was valid"""
+    import nonebot_plugin_wakeuprank.__main__ as wakeuprank
+    from nonebot_plugin_larkutils.models import MainAccountMapping
+    from nonebot_plugin_last_seen.models import LastSeenRecord
+    from nonebot_plugin_wakeuprank.constants import GLOBAL_SESSION_ID
+
+    async with rise_db() as session:
+        session.add(MainAccountMapping(user_id="openid-user", main_account="user"))
+        session.add(
+            LastSeenRecord(
+                user_id="openid-user",
+                session_id=GLOBAL_SESSION_ID,
+                last_seen=_WAKE_TIME - timedelta(minutes=10),
+            ),
+        )
+        await session.commit()
+
+    await wakeuprank.record_rise("user", _TODAY, _WAKE_TIME)
+
+    async with rise_db() as session:
+        row = await session.scalar(select(wakeuprank.RiseData).where(wakeuprank.RiseData.user_id == "user"))
+    assert row is not None
+    assert row.valid is False
+
+
+@pytest.mark.asyncio
+async def test_filter_group_aggregates_platform_accounts(rise_db: RiseSessionFactory) -> None:
+    """--group 过滤会用主账号汇总各平台账号的群内活跃记录"""
+    import nonebot_plugin_wakeuprank.__main__ as wakeuprank
+    from nonebot_plugin_larkutils.models import MainAccountMapping
+    from nonebot_plugin_last_seen.models import LastSeenRecord
+
+    async with rise_db() as session:
+        session.add(MainAccountMapping(user_id="openid-user", main_account="user"))
+        session.add(LastSeenRecord(user_id="openid-user", session_id="qq_group-openid", last_seen=datetime.now()))
+        await session.commit()
+
+    ranked = [{"user_id": "user"}, {"user_id": "other"}]
+    filtered = await wakeuprank._filter_ranked_data(ranked, registered=False, group=True, group_id="qq_group-openid")
+    assert [item["user_id"] for item in filtered] == ["user"]

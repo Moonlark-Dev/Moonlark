@@ -47,3 +47,6 @@ class FunctionParameterDefinition(BaseModel):
 class MoonlarkFunctionDefinition(BaseModel):
     description: str
     parameters: list[FunctionParameterDefinition]
+    # 为 True 时 description / 参数 description 用 Jinja2 模板渲染（需显式启用，默认
+    # 仍走 str.format，避免为所有工具付出模板编译开销，也避免误伤含花括号的普通文案）
+    use_jinja: bool = False

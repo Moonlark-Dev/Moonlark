@@ -128,7 +128,11 @@ def _fake_session(session_id: str, review_result: int = 0, *, review_error: bool
 
     return SimpleNamespace(
         session_id=session_id,
-        processor=SimpleNamespace(openai_messages=SimpleNamespace(reset_context=AsyncMock(side_effect=_reset))),
+        processor=SimpleNamespace(
+            openai_messages=SimpleNamespace(reset_context=AsyncMock(side_effect=_reset)),
+            run_pending_note_cycle=AsyncMock(return_value=None),
+            post_pending_note_result=AsyncMock(),
+        ),
         _review_result=review_result,
         _review_error=review_error,
     )
@@ -190,3 +194,47 @@ async def test_review_and_reset_all_sessions_survives_failures() -> None:
     assert deleted == 1
     assert reset == 1
     good.processor.openai_messages.reset_context.assert_awaited_once_with()
+
+
+async def test_review_and_reset_runs_pending_note_round_before_reset() -> None:
+    """每日重置前先跑待定笔记整理，结果事件在上下文重置后推送"""
+    from nonebot_plugin_chat.core import session as session_module
+
+    events: list = []
+
+    async def _reset() -> None:
+        events.append("reset")
+
+    async def _run_pending_cycle(push_result: bool = True, force_generate: bool = False) -> list[dict]:
+        assert push_result is False
+        assert force_generate is True
+        events.append("pending")
+        return [{"content": "新笔记"}]
+
+    async def _post_result(notes: list[dict]) -> None:
+        events.append(("result", notes))
+
+    session = SimpleNamespace(
+        session_id="qq_111",
+        processor=SimpleNamespace(
+            openai_messages=SimpleNamespace(reset_context=AsyncMock(side_effect=_reset)),
+            run_pending_note_cycle=AsyncMock(side_effect=_run_pending_cycle),
+            post_pending_note_result=AsyncMock(side_effect=_post_result),
+        ),
+    )
+
+    async def fake_review(_session: Any) -> int:
+        events.append("review")
+        return 0
+
+    with (
+        patch.object(session_module, "groups", {"qq_111": session}),
+        patch("nonebot_plugin_chat.utils.note_manager.review_session_notes", AsyncMock(side_effect=fake_review)),
+        patch(
+            "nonebot_plugin_chat.core.ego.event_collector.event_collector",
+            SimpleNamespace(flush_pending=AsyncMock(return_value=[])),
+        ),
+    ):
+        await session_module.review_and_reset_all_sessions(source="Pytest")
+
+    assert events == ["pending", "review", "reset", ("result", [{"content": "新笔记"}])]

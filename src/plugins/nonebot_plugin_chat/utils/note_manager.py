@@ -18,7 +18,7 @@
 from datetime import datetime, timedelta
 import json
 import re
-from typing import TYPE_CHECKING, Any, List, Optional, cast
+from typing import TYPE_CHECKING, Any, Iterable, List, Optional, cast
 
 from nonebot import logger
 from nonebot_plugin_apscheduler import scheduler
@@ -96,6 +96,44 @@ def note_matches_chat(note: Note, chat_text: str, nickname: str = "") -> bool:
     if note_type == NOTE_TYPE_USER:
         return subject_matched and len(matched_keywords) >= 1
     return subject_matched or len(matched_keywords) >= 2
+
+
+# 主动私聊决策中 event 笔记的「新近」窗口：近 1 天新增的事件无条件带上
+PROACTIVE_EVENT_FRESH_SECONDS = 24 * 60 * 60
+
+
+def note_matches_proactive_chat(
+    note: Note,
+    context_text: str,
+    candidate_nicknames: Iterable[str] = (),
+    now: Optional[float] = None,
+) -> bool:
+    """判断一条笔记是否应进入主动私聊决策的上下文
+
+    规则比普通聊天更严格，只带上与本次联系对象/话题相关的笔记：
+
+    - ``event``：近 1 天新增，或任意一个关键词出现在决策上下文中；
+    - ``user`` / ``basic_info`` / ``prompt``：中心词属于本次候选人昵称。
+
+    ``context_text`` 是发给主动私聊决策的上下文（不含 system 消息）。``event`` 不按
+    中心词召回：``user`` / ``basic_info`` 的中心词是用户昵称，``event`` 的中心词不是。
+    """
+    note_type = normalize_note_type(getattr(note, "type", None))
+    if note_type == NOTE_TYPE_EVENT:
+        if now is None:
+            now = datetime.now().timestamp()
+        created_time = getattr(note, "created_time", None)
+        if created_time is not None and now - created_time <= PROACTIVE_EVENT_FRESH_SECONDS:
+            return True
+        haystack = (context_text or "").lower()
+        return any(_term_in_chat(keyword, haystack) for keyword in parse_keywords(getattr(note, "keywords", "") or ""))
+    if note_type in (NOTE_TYPE_USER, NOTE_TYPE_BASIC_INFO, NOTE_TYPE_PROMPT):
+        subject = (getattr(note, "subject", "") or "").strip().lower()
+        if not subject:
+            return False
+        candidates = {(nickname or "").strip().lower() for nickname in candidate_nicknames}
+        return subject in candidates
+    return False
 
 
 class NoteManager:

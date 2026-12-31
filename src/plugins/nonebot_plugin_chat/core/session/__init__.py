@@ -109,12 +109,15 @@ async def group_disable(group_id: str) -> None:
         group.processor.enabled = False
 
 
-async def reset_session(session_id: str) -> bool:
+async def reset_session(session_id: str, *, forget_events: bool = False) -> bool:
     """
     重置指定会话，清除所有历史消息并销毁 Session
 
     Args:
         session_id: 会话 ID（群组 ID 或用户 ID）
+        forget_events: 是否同时遗忘该会话已生成的事件摘要。``/chat reset`` 这类用户主动
+            重置会打开它：新上下文的元数据不再注入重置前的「此前的事件」，否则模型仍会
+            记得重置前的对话。每日 4 点自动重置保持 ``False``，以事件摘要维持跨天连续性。
 
     Returns:
         bool: 是否成功重置
@@ -125,13 +128,28 @@ async def reset_session(session_id: str) -> bool:
     session = groups.pop(session_id)
     session.processor.enabled = False
     session.processor.pending_notes.clear()
-    session.processor._shown_pending_note_ids.clear()
     if session.processor.loop_task:
         session.processor.loop_task.cancel()
     if session.processor._processing_task:
         session.processor._processing_task.cancel()
     if session.processor.openai_messages.fetcher_task:
         session.processor.openai_messages.fetcher_task.cancel()
+    pending_note_task = getattr(session.processor, "_pending_note_cycle_task_handle", None)
+    if pending_note_task:
+        pending_note_task.cancel()
+    heartbeat_task = getattr(session.processor, "_heartbeat_task_handle", None)
+    if heartbeat_task:
+        heartbeat_task.cancel()
+
+    if forget_events:
+        # 必须在生成新上下文之前推进游标：_initialize_context 会用事件摘要生成元数据。
+        # 游标写入失败时仍然继续重置，避免用户指令因为旁路状态写不进去而完全失效。
+        from ..ego.event_collector import set_event_forget_before
+
+        try:
+            await set_event_forget_before(session_id)
+        except Exception as e:
+            logger.warning(f"会话 {session_id} 的事件遗忘游标写入失败: {e}")
 
     # 保存现有记录并换用新的 context index（旧上下文留在数据库中等待归档）
     await session.processor.openai_messages.reset_context()
@@ -160,6 +178,28 @@ async def create_private_session(session_key: str, target: Target, bot: Bot) -> 
     if session_key not in groups:
         await _setup_session(session_key, PrivateSession(session_key, bot, target))
     return cast(PrivateSession, groups[session_key])
+
+
+@scheduler.scheduled_job("interval", seconds=15, id="chat_idle_tasks")
+async def _check_idle_tasks() -> None:
+    """定期检查两类空闲任务
+
+    - Gemini：累计足够消息且空闲达到滑动窗口触发时间的 90% 时生成待定笔记并整理
+      记忆（``maybe_start_pending_note_cycle``）；
+    - OpenAI：在缓存即将过期前发送 heartbeat，必要时把记忆整理合并进去，连续多次
+      无新消息后停止（``maybe_start_cache_heartbeat``）。
+
+    每 15 秒检查一次，确保能落在 20 分钟的 heartbeat 间隔内。
+    """
+    for session in list(groups.values()):
+        try:
+            await session.processor.maybe_start_pending_note_cycle()
+        except Exception as e:
+            logger.warning(f"[PendingNotes] 检查会话 {session.session_id} 触发条件失败: {e}")
+        try:
+            await session.processor.maybe_start_cache_heartbeat()
+        except Exception as e:
+            logger.warning(f"[Heartbeat] 检查会话 {session.session_id} 触发条件失败: {e}")
 
 
 @scheduler.scheduled_job("cron", minute="*", id="trigger_group")
@@ -205,6 +245,15 @@ async def review_and_reset_all_sessions(source: str = "DailyReset") -> tuple[int
     reset = 0
     for session_id, session in list(groups.items()):
         reviewed += 1
+        # 每天重置前先处理还没整理的待定笔记：生成待定笔记 → 记忆整理轮次。
+        # 结果事件等上下文重置后再推送，让它落在新一天的上下文里。
+        pending_result = None
+        try:
+            # 每晚定时重置前无条件尝试一次（force_generate）：即使累计消息数没到阈值，
+            # 也要把当天剩下的消息生成待定笔记并整理；没有缓存消息时内部会直接跳过。
+            pending_result = await session.processor.run_pending_note_cycle(push_result=False, force_generate=True)
+        except Exception as e:
+            logger.exception(f"[{source}] 会话 {session_id} 的待定笔记整理失败: {e}")
         try:
             deleted = await review_session_notes(session)
             deleted_total += deleted
@@ -217,6 +266,11 @@ async def review_and_reset_all_sessions(source: str = "DailyReset") -> tuple[int
             await session.processor.openai_messages.reset_context()
             reset += 1
             logger.info(f"[{source}] 已重置会话上下文: {session_id}")
+            if pending_result is not None:
+                try:
+                    await session.processor.post_pending_note_result(pending_result)
+                except Exception as e:
+                    logger.warning(f"[{source}] 推送会话 {session_id} 的记忆整理结果失败: {e}")
         except Exception as e:
             logger.exception(f"[{source}] 重置会话 {session_id} 失败: {e}")
 
@@ -231,12 +285,15 @@ async def _reset_all_message_queues() -> None:
 
 @scheduler.scheduled_job("cron", hour=7, id="daily_context_archive")
 async def _archive_expired_contexts() -> None:
-    """每天上午 7 点归档超过三天的上下文（从数据库删除并落到本地 json）"""
+    """每天上午 7 点归档超过三天的上下文（从数据库删除并落到本地 json），同时清理过期的会话事件"""
     from ..context_archive import archive_expired_contexts
 
     result = await archive_expired_contexts()
-    if result.archived or result.failed:
-        logger.info(f"[ContextArchive] 已归档 {len(result.archived)} 个上下文，失败 {len(result.failed)} 个")
+    if result.archived or result.failed or result.deleted_events:
+        logger.info(
+            f"[ContextArchive] 已归档 {len(result.archived)} 个上下文，失败 {len(result.failed)} 个，"
+            f"删除过期会话事件 {result.deleted_events} 条",
+        )
 
 
 @get_driver().on_shutdown

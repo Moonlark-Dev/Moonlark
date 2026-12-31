@@ -10,7 +10,7 @@ from nonebot_plugin_apscheduler import scheduler
 from nonebot_plugin_larkuser import ensure_registered, get_registered_user_ids
 from nonebot_plugin_larkutils import get_group_id, get_user_id
 from nonebot_plugin_larkutils.sql import is_retryable_db_conflict
-from nonebot_plugin_last_seen.models import LastSeenRecord
+from nonebot_plugin_last_seen.query import get_last_seen_entries, get_latest_last_seen
 from nonebot_plugin_orm import get_session
 from nonebot_plugin_ranking import generate_image
 from nonebot_plugin_ranking.types import RankingData
@@ -52,12 +52,7 @@ async def record_rise(user_id: str, record_date: date, wake_time: datetime) -> N
     并发冲突只在「记录确实已经在库里」时才吞掉，真正的写失败仍然抛出。
     """
     async with get_session() as session:
-        last_seen = await session.scalar(
-            select(LastSeenRecord.last_seen).where(
-                LastSeenRecord.user_id == user_id,
-                LastSeenRecord.session_id == GLOBAL_SESSION_ID,
-            ),
-        )
+        last_seen = await get_latest_last_seen(session, user_id, GLOBAL_SESSION_ID)
         valid = last_seen is None or wake_time - last_seen > timedelta(hours=1)
         session.add(RiseData(user_id=user_id, record_date=record_date, wake_time=wake_time, valid=valid))
         try:
@@ -142,10 +137,8 @@ async def _filter_ranked_data(
 
     if group and group_id:
         async with get_session() as session:
-            result = await session.execute(
-                select(LastSeenRecord.user_id).where(LastSeenRecord.session_id == group_id).distinct()
-            )
-            group_user_ids = {row[0] for row in result}
+            entries = await get_last_seen_entries(session, group_id)
+            group_user_ids = {entry.main_account for entry in entries}
         if allowed_ids is not None:
             allowed_ids &= group_user_ids
         else:

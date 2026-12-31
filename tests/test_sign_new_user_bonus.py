@@ -173,7 +173,7 @@ async def test_bonus_not_halved_by_bad_luck(sign_module, monkeypatch: pytest.Mon
     monkeypatch.setattr(module, "get_bad_luck_multiplier", AsyncMock(return_value=0.5))
     await _seed_sign_data(factory, "u-unlucky", total_sign_count=0, sign_days=0)
     # 连续签到 1 天时的公式奖励（fixture 把随机数固定成 1.0），霉运按 0.5 折算
-    formula = module._sign_vim_formula(user.level, user.fav, 1, 1.0, 1.0)  # ruff: ignore[private-member-access]
+    formula = module._sign_vim_formula(user.level, 1, 1.0, 1.0)  # ruff: ignore[private-member-access]
 
     result = await module.perform_sign("u-unlucky")
 
@@ -210,7 +210,7 @@ async def test_resign_bonus_awarded_once(sign_module, monkeypatch: pytest.Monkey
     await _seed_sign_data(factory, "u-resign", total_sign_count=0, sign_days=1, days_ago=3)
 
     balance_before = user.vimcoin
-    level, fav = user.level, user.fav
+    level = user.level
     result = await module.perform_sign("u-resign", missed_days=2)
 
     assert result is not None
@@ -219,9 +219,7 @@ async def test_resign_bonus_awarded_once(sign_module, monkeypatch: pytest.Monkey
     assert result["total_sign_count"] == 1
     # 补签收益只含公式奖励，不含新人福利（公式里的随机数在 fixture 里固定为 1.0）
     expected_resign_vim = round(
-        sum(
-            module._sign_vim_formula(level, fav, day, 1.0, 1.0) for day in (1, 2)
-        ),  # ruff: ignore[private-member-access]
+        sum(module._sign_vim_formula(level, day, 1.0, 1.0) for day in (1, 2)),  # ruff: ignore[private-member-access]
         1,
     )
     assert result["resign"]["vim"] == pytest.approx(expected_resign_vim)

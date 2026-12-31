@@ -10,10 +10,10 @@
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `COMMAND_START` | `["/"]` | NoneBot 的指令前缀集合 |
-| `COMMAND_PREFIX` | 空 | 填充本地化文本中 `{__prefix__}` 的指令前缀。必须是 `COMMAND_START` 中的一个前缀，且只能设置一个；留空时使用 `COMMAND_START` 的第一个前缀 |
+| `COMMAND_PREFIX` | 空 | 展示用指令前缀（本地化文本中的 `{__prefix__}`、markdown 按钮、`<qqbot-cmd-input>`）。必须是 `COMMAND_START` 中的一个前缀，且只能设置一个；留空时固定使用 `/`（若 `COMMAND_START` 中包含它），否则取排序后的第一个前缀 |
 
 ::: tip
-`COMMAND_PREFIX` 只决定 LarkLang 在文本里填入的 `{__prefix__}`，不改变指令的解析规则。当 `COMMAND_START` 配置了多个前缀时，可以用它把展示出来的前缀固定为其中一个。
+`COMMAND_PREFIX` 只决定展示出来的前缀，不改变指令的解析规则。它由 `nonebot_plugin_larkutils.command.get_command_prefix()` 统一解析，markdown 按钮、`<qqbot-cmd-input>` 与 `{__prefix__}` 都复用同一个结果。NoneBot 会把 `COMMAND_START` 解析为 set，直接取第一个元素会随 Python hash 随机化在每次启动时变化，因此留空时固定选择 `/`（不在 `COMMAND_START` 中时取排序后的第一个），不会再随机切换。
 :::
 
 ## 语言操作类 `LangHelper`

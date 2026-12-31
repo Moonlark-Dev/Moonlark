@@ -17,36 +17,30 @@
 
 """QQ 官方 Bot 群聊接口客户端。
 
-``nonebot-adapter-qq`` 目前没有提供下面两个接口，这里按 QQ 开放平台文档直接实现：
+``nonebot-adapter-qq`` 目前没有提供群基本信息接口，这里按 QQ 开放平台文档直接实现：
 
-- ``GET /v2/groups/{group_openid}/info``：获取群基本信息（30 QPM）；
-- ``GET /v2/groups/{group_openid}/members``：获取群成员列表（60 QPM，每页最多 30 条，游标分页）。
+- ``GET /v2/groups/{group_openid}/info``：获取群基本信息（30 QPM）。
 
-两个接口都只对白名单机器人开放，没有权限时平台返回错误码 ``11253``。
+该接口只对白名单机器人开放，没有权限时平台返回错误码 ``11253``。
+群成员列表不再调用 ``/v2/groups/{group_openid}/members``，改由
+:mod:`nonebot_plugin_qq_group.fallback` 从 lastseen 活跃记录还原。
 """
 
 import asyncio
 import json
 import time
-from datetime import datetime, timezone
 from typing import Any, Optional
 
-from nonebot import logger
 from nonebot.adapters.qq import Bot as QQBot
 from nonebot.drivers import Request, Response
 
-from .types import QQGroupInfo, QQGroupMemberInfo
+from .types import QQGroupInfo
 
 # 应用无接口访问权限（仅白名单机器人可用）
 PERMISSION_DENIED_CODE = 11253
 
 # 群基本信息：30 QPM，留出余量按 ~28 QPM 调用
 GROUP_INFO_MIN_INTERVAL = 2.2
-# 群成员列表：60 QPM，留出余量按 ~55 QPM 调用
-GROUP_MEMBERS_MIN_INTERVAL = 1.1
-
-# 群成员列表单页最多返回的成员数（平台固定值，仅用于日志说明）
-MEMBERS_PAGE_SIZE = 30
 
 
 class QQGroupAPIError(Exception):
@@ -87,21 +81,6 @@ class _Throttle:
 
 
 _info_throttle = _Throttle(GROUP_INFO_MIN_INTERVAL)
-_members_throttle = _Throttle(GROUP_MEMBERS_MIN_INTERVAL)
-
-
-def _parse_time(value: Any) -> Optional[datetime]:
-    """把接口返回的 RFC3339 时间转换为不带时区的 UTC 时间。"""
-    if not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(value))
-    except ValueError:
-        logger.debug(f"无法解析 QQ 群成员入群时间: {value!r}")
-        return None
-    if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-    return parsed
 
 
 def _extract_error(response: Response) -> tuple[Optional[int], Optional[str]]:
@@ -184,62 +163,3 @@ async def fetch_group_info(bot: QQBot, group_openid: str) -> QQGroupInfo:
         description=str(data.get("group_finger_memo") or ""),
         member_count=int(member_count) if isinstance(member_count, int) else 0,
     )
-
-
-def parse_group_member(data: dict[str, Any]) -> QQGroupMemberInfo:
-    """把接口返回的单个成员对象转换为 :class:`QQGroupMemberInfo`。"""
-    role = str(data.get("member_role") or "member")
-    return QQGroupMemberInfo(
-        member_openid=str(data.get("member_openid") or ""),
-        nickname=str(data.get("username") or ""),
-        role=role if role in ("member", "admin", "owner") else "member",
-        is_bot=bool(data.get("bot")),
-        joined_at=_parse_time(data.get("joined_at")),
-        union_openid=(str(data["union_openid"]) if data.get("union_openid") else None),
-    )
-
-
-async def fetch_group_members_page(
-    bot: QQBot,
-    group_openid: str,
-    cursor: str = "",
-) -> tuple[list[QQGroupMemberInfo], str]:
-    """获取一页群成员列表，返回 ``(成员列表, 下一页游标)``。
-
-    下一页游标为空串表示已经到末页。
-    """
-    data = await _request_json(
-        bot,
-        (group_openid, "members"),
-        throttle=_members_throttle,
-        params={"cursor": cursor},
-    )
-    members = [
-        member for member in (parse_group_member(raw) for raw in data.get("members") or []) if member.member_openid
-    ]
-    return members, str(data.get("next_cursor") or "")
-
-
-async def fetch_all_group_members(
-    bot: QQBot,
-    group_openid: str,
-    *,
-    max_members: int,
-) -> list[QQGroupMemberInfo]:
-    """翻页拉取全部群成员（受 ``max_members`` 限制，防止异常游标导致死循环）。"""
-    members: list[QQGroupMemberInfo] = []
-    cursor = ""
-    seen_cursors = {""}
-    while True:
-        page, next_cursor = await fetch_group_members_page(bot, group_openid, cursor)
-        members.extend(page)
-        if not next_cursor or next_cursor in seen_cursors:
-            break
-        if len(members) >= max_members:
-            logger.warning(
-                f"[qq_group] 群 {group_openid} 成员数超过上限 {max_members}，停止继续拉取",
-            )
-            break
-        seen_cursors.add(next_cursor)
-        cursor = next_cursor
-    return members[:max_members]

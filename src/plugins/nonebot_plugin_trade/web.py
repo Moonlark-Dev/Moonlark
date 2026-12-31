@@ -188,11 +188,15 @@ async def get_trade_market(
             holding: Optional[Holding] = None
             if registered_user_id is not None:
                 holding = await get_holding(session, registered_user_id, trading_day(now))
+            # 会话退出后 ORM 实例会被分离、提交也会过期其属性，必须先在会话内把
+            # MarketState / Holding 的字段取成纯值，否则会在会话外触发 DetachedInstanceError
+            price = state.price
+            market_day = state.day
+            day_open = state.day_open or price
+            prev_close = state.prev_close or price
+            account = _build_account_info(user, holding, price) if user is not None and holding is not None else None
             await session.commit()
 
-    price = state.price
-    day_open = state.day_open or price
-    prev_close = state.prev_close or price
     change = round(price - prev_close, 6)
     change_pct = round(change / prev_close * 100, 4) if prev_close > 0 else 0.0
     gap_pct = round((day_open - prev_close) / prev_close * 100, 4) if prev_close > 0 else 0.0
@@ -208,12 +212,11 @@ async def get_trade_market(
         "change": change,
         "change_pct": change_pct,
         "gap_pct": gap_pct,
-        "day": state.day.isoformat() if state.day is not None else None,
+        "day": market_day.isoformat() if market_day is not None else None,
         "daily_limit": config.trade_daily_limit,
         "fee_rate": config.trade_fee_rate,
         "server_time": int(now.replace(tzinfo=TZ).timestamp()),
     }
-    account = _build_account_info(user, holding, price) if user is not None and holding is not None else None
     return {
         "timeframe": timeframe,
         "market": market_info,

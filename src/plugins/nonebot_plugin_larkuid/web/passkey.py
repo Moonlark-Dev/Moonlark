@@ -40,6 +40,7 @@ from fastapi import FastAPI, HTTPException, Request, status
 from nonebot import get_app, logger
 from nonebot_plugin_apscheduler import scheduler
 from nonebot_plugin_larkuser.user.base import MoonlarkUser
+from nonebot_plugin_larkutils.command import get_command_prefix
 from nonebot_plugin_orm import get_session
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
@@ -280,7 +281,7 @@ async def login_passkey_verify(
     return {
         "session_id": session_id,
         "user_id": user_id,
-        "command_prefix": config.command_start[0],
+        "command_prefix": get_command_prefix(),
     }
 
 

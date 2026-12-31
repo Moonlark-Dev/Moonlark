@@ -27,6 +27,7 @@ from nonebot_plugin_htmlrender import md_to_pic
 from nonebot_plugin_achievement.utils.unlock import unlock_achievement
 from nonebot_plugin_larkuser import prompt
 from nonebot_plugin_larkuser.exceptions import PromptTimeout
+from nonebot_plugin_larkutils.command import get_command_prefix
 from nonebot_plugin_larkutils.user import private_message
 from nonebot_plugin_quick_math.__main__ import lang, quick_math
 from nonebot_plugin_quick_math.config import config
@@ -246,7 +247,7 @@ class QuickMathSession:
                 Button(
                     "enter",
                     await lang.text("button.restart", self.user_id),
-                    text=f"{config.command_start[0]}qm",
+                    text=f"{get_command_prefix()}qm",
                 ),
             )
         )

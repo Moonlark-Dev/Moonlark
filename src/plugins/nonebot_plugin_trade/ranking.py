@@ -53,20 +53,23 @@ async def ranking_entry_data(entry: RankingEntry, user_id: str) -> RankingData:
     }
 
 
-async def load_ranking_entries() -> list[RankingEntry]:
-    """补算行情到当前时刻后读取收益率排行（与下单共用一把锁，保证价格一致）"""
+async def load_ranking_entries(reverse: bool = False) -> list[RankingEntry]:
+    """补算行情到当前时刻后读取收益率排行（与下单共用一把锁，保证价格一致）
+
+    ``reverse=True`` 时按收益率从低到高返回，供反向排行使用。
+    """
     async with market_lock:
         async with get_session() as session:
             state = await ensure_market(session, now_local())
-            entries = await load_ranking(session, state.price)
+            entries = await load_ranking(session, state.price, reverse)
             await session.commit()
     return entries
 
 
-async def render_ranking_image(entries: list[RankingEntry], user_id: str) -> bytes | None:
+async def render_ranking_image(entries: list[RankingEntry], user_id: str, reverse: bool = False) -> bytes | None:
     """用 ranking 插件渲染排行榜图片；渲染失败返回 None，由调用方回退到文本"""
     try:
-        title = await lang.text("rank.title", user_id)
+        title = await lang.text("rank.title_reverse" if reverse else "rank.title", user_id)
         return await generate_image(
             [await ranking_entry_data(entry, user_id) for entry in entries],
             user_id,

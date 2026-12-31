@@ -394,6 +394,9 @@ class ChatContext:
         self._save_task: Optional[asyncio.Task] = None
         self._restored = False
         self._on_lock_timeout: Optional[Callable[[], Awaitable[None]]] = None
+        # 不写入 context 的请求（记忆整理轮次）也会刷新 provider 前缀缓存，
+        # 单独记下最近一次这种请求的时间，供滑动窗口判断缓存是否已经过期。
+        self._last_external_request_time: Optional[datetime] = None
 
     # ------------------------------------------------------------------
     # 基本信息
@@ -449,6 +452,18 @@ class ChatContext:
             if not message.is_display_only or not isinstance(message.data, dict):
                 continue
             if message.data.get("self") and str(message.data.get("message_id") or "") == message_id:
+                return message
+        return None
+
+    def find_member_message(self, message_id: str) -> Optional[ContextMessage]:
+        """按平台消息 ID 找到一条群成员发送的消息（群管理撤回他人消息时使用）"""
+        message_id = str(message_id).strip()
+        if not message_id:
+            return None
+        for message in self._messages:
+            if not isinstance(message.data, dict) or message.data.get("self"):
+                continue
+            if str(message.data.get("message_id") or "").strip() == message_id:
                 return message
         return None
 
@@ -625,6 +640,7 @@ class ChatContext:
         self._next_block_id = 2
         self._block_message_count = 0
         self._unsummarized_blocks = []
+        self._last_external_request_time = None
 
         system_prompt = await self.session.processor.generate_system_prompt()
         await self._commit(
@@ -1136,10 +1152,33 @@ class ChatContext:
     # 滑动窗口
     # ------------------------------------------------------------------
 
-    async def last_request_time(self) -> Optional[datetime]:
-        """上一次请求的时间：最后一条带 request id 的消息的 timestamp"""
-        timestamps = [message.timestamp for message in self._messages if message.request_id]
+    def last_llm_message_time(self) -> Optional[datetime]:
+        """最后一条进入 LLM 上下文的消息时间（不含前导 system / meta）
+
+        用于区分「安静上下文」与「上次请求之后又有新消息进入上下文」：后者不能直接
+        重置上下文，否则会丢掉尚未处理的新消息 / 事件。
+        """
+        timestamps = [
+            message.timestamp
+            for message in self._messages
+            if message.in_llm_context and message.block_id > PREAMBLE_BLOCK_ID
+        ]
         return max(timestamps) if timestamps else None
+
+    async def last_request_time(self) -> Optional[datetime]:
+        """上一次请求的时间：最后一条带 request id 的消息的 timestamp
+
+        记忆整理轮次不写入 context，但它同样是一次发往 provider 的请求，会刷新前缀
+        缓存，因此也把 :meth:`record_request_time` 记下的时间算进来。
+        """
+        timestamps = [message.timestamp for message in self._messages if message.request_id]
+        if self._last_external_request_time is not None:
+            timestamps.append(self._last_external_request_time)
+        return max(timestamps) if timestamps else None
+
+    def record_request_time(self, timestamp: Optional[datetime] = None) -> None:
+        """记录一次不写入 context 的请求时间（记忆整理轮次，用于刷新缓存有效期）"""
+        self._last_external_request_time = timestamp or datetime.now()
 
     async def run_sliding_window(self, idle_seconds: float = SLIDING_WINDOW_IDLE_SECONDS) -> bool:
         """provider 缓存过期后清理不再相关的历史 block
