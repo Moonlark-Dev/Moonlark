@@ -40,6 +40,7 @@ from ..utils.emoji import QQ_EMOJI_MAP
 from ..utils.fav_judge import decide_favor_change, get_favor_judge_state, record_favor_change
 from ..utils.image import query_image_content
 from ..utils.image_format import try_build_image_part
+from ..utils.memory_query_agent import MemoryQueryAgent
 from ..utils.message import MessageParser, generate_message_string
 from ..utils.note_manager import get_context_notes
 from ..utils.provider import (
@@ -88,6 +89,7 @@ class MessageProcessor:
         self.enabled = True
         self.tool_manager = ToolManager(self)
         self.ai_agent = AskAISession(self.session.lang_str, self.tool_manager)
+        self.memory_query_agent = MemoryQueryAgent(self.session.lang_str, self.tool_manager)
         self.sticker_manager = get_sticker_manager()
         self.cold_until = datetime.now()
         self.blocked = False
@@ -146,6 +148,7 @@ class MessageProcessor:
     async def setup(self) -> None:
         self.functions = await self.tool_manager.select_tools("group")
         await self.ai_agent.setup()
+        await self.memory_query_agent.setup()
         self.ensure_startup()
 
     def ensure_startup(self) -> None:

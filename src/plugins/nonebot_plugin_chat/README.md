@@ -133,6 +133,7 @@ is_truncated = await self.check_message_truncated()
 | `resolve_b23_url` | B站短链解析 |
 | `vm_*` | 虚拟机操作（沙箱执行） |
 | `StickerTools` | 表情包推荐和发送 |
+| `query_memory` | 异步检索 note、会话 topic/事件、博客与聊天记录（`MemoryQueryAgent`） |
 
 工具按场景选择：`group` 模式用于群聊回复，`agent` 模式用于 AI Agent 自主推理。
 
@@ -150,6 +151,13 @@ receipt = await ai_agent.ask_ai(query)  # 立即返回受理提示，研究在�
 `ask_ai` 是完全异步的工具：调用后立即返回一条「已转入后台」的受理提示，研究任务在后台继续执行；
 处理完成后（失败时同样）通过触发类型为 `all` 的事件向会话汇报结果。
 同一个 `query` 在完成前重复调用会复用已有任务，不会重复消耗 API。
+
+`MemoryQueryAgent`（`utils/memory_query_agent.py`）是 `query_memory` 工具的后端，同样采用
+异步受理 + 事件汇报。它会先收集当前时间、按查询召回的 note、query 命中关键词索引的 note、
+各会话最近的 topic（带 `context_id` / `block_id`，并做相似话题去重）以及时间范围内（默认 5 天）
+的博客标题，再按需调用 `search_notes_by_keyword`、`get_blog_by_id`、`get_block_messages`、
+`search_web`（仅用于不理解的概念或新闻）和 `query_session_events` 补充信息，最终生成给 Moonlark
+看的检索结论。`SessionEvent` 从本次改动起记录 `context_index`，以便精确定位 topic 所属的 block。
 
 ### 意识系统（Ego）
 
