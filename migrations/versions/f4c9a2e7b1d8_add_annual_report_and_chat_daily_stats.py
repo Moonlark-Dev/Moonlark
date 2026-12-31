@@ -1,7 +1,7 @@
 """添加年度报告缓存表、年末基线表与 Chat 每日轻量统计表
 
 迁移 ID: f4c9a2e7b1d8
-父迁移: e3a7c1f9b2d4
+父迁移: c4a9e2f7b1d6
 创建时间: 2026-12-30 07:05:00.000000
 
 - ``nonebot_plugin_chat_userdailystat``：按 (user_id, stat_date, is_private) 聚合 Chat 互动次数、
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "f4c9a2e7b1d8"
-down_revision: str | Sequence[str] | None = "e3a7c1f9b2d4"
+down_revision: str | Sequence[str] | None = "c4a9e2f7b1d6"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
