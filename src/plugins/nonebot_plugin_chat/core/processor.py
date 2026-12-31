@@ -42,7 +42,15 @@ from ..utils.image import query_image_content
 from ..utils.image_format import try_build_image_part
 from ..utils.message import MessageParser, generate_message_string
 from ..utils.note_manager import get_context_notes
-from ..utils.provider import get_model_provider, get_sliding_window_idle_seconds
+from ..utils.provider import (
+    OPENAI_CACHE_TTL_SECONDS,
+    OPENAI_HEARTBEAT_INTERVAL_SECONDS,
+    OPENAI_HEARTBEAT_MAX_SILENT_COUNT,
+    OPENAI_HEARTBEAT_MEMORY_EVERY,
+    get_model_provider,
+    get_sliding_window_idle_seconds,
+    uses_cache_heartbeat,
+)
 from ..utils.qq_suggest import build_suggest_prompt, send_c2c_message
 from ..utils.simhash import build_message_fingerprint
 from ..utils.status_manager import get_status_manager
@@ -124,6 +132,13 @@ class MessageProcessor:
         self._pending_note_cycle_task_handle: Optional[asyncio.Task] = None
         self._memory_round_active = False
         self._memory_round_added_notes: list[dict[str, Any]] = []
+        # OpenAI 缓存 heartbeat：调度状态、连续无新消息次数、消息计数基线、距上次
+        # 记忆整理的 heartbeat 次数
+        self._heartbeat_scheduled = False
+        self._heartbeat_task_handle: Optional[asyncio.Task] = None
+        self._heartbeat_silent_count = 0
+        self._heartbeat_last_message_counter = 0
+        self._heartbeat_since_memory = 0
 
     async def query_image(self, image_id: str, query_prompt: str) -> str:
         return await query_image_content(image_id, query_prompt, self.session.lang_str)
@@ -405,6 +420,11 @@ class MessageProcessor:
                 event_prompt,
                 additional_info,
             )
+            # 下一条事件到来时同样检查 OpenAI 缓存是否已超过 TTL
+            try:
+                await self.maybe_reset_expired_context()
+            except Exception as e:
+                logger.warning(f"[Heartbeat] 检查 TTL 过期上下文失败: {e}")
             # 缓存事件消息以便前端展示，同时作为 user 消息进入上下文
             event_msg: CachedMessage = {
                 "content": event_prompt,
@@ -1103,6 +1123,11 @@ class MessageProcessor:
     async def process_messages(
         self, msg_dict: CachedMessage, trigger_mode: Literal["none", "probability", "all"]
     ) -> None:
+        # 下一条消息到来时若 OpenAI 缓存已超过预期 TTL，先按旧策略滑动窗口并重置上下文
+        try:
+            await self.maybe_reset_expired_context()
+        except Exception as e:
+            logger.warning(f"[Heartbeat] 检查 TTL 过期上下文失败: {e}")
         async with get_session() as session:
             r = await session.get(ChatGroup, {"group_id": self.session.session_id})
 
@@ -1543,10 +1568,18 @@ class MessageProcessor:
         now = now or datetime.now()
         idle_seconds = (now - self.session.last_activate).total_seconds()
         window_seconds = await get_sliding_window_idle_seconds(self.session.session_id)
+        if window_seconds is None:
+            return False
         return idle_seconds >= window_seconds * self.PENDING_NOTE_IDLE_RATIO
 
     async def maybe_start_pending_note_cycle(self) -> bool:
-        """满足条件时启动一次后台的待定笔记生成 + 记忆整理轮次"""
+        """满足条件时启动一次后台的待定笔记生成 + 记忆整理轮次
+
+        OpenAI 路径改由缓存 heartbeat（见 ``maybe_start_cache_heartbeat``）触发记忆
+        整理，不再使用这里按空闲比例触发的旧逻辑；Gemini 路径保持不变。
+        """
+        if uses_cache_heartbeat(await get_model_provider(self.session.session_id)):
+            return False
         if self._pending_note_cycle_scheduled or not await self.is_pending_note_due():
             return False
         self._pending_note_cycle_scheduled = True
@@ -1558,6 +1591,147 @@ class MessageProcessor:
             await self.run_pending_note_cycle()
         finally:
             self._pending_note_cycle_scheduled = False
+
+    # ------------------------------------------------------------------
+    # OpenAI 缓存 heartbeat
+    # ------------------------------------------------------------------
+
+    def _is_moonlark_sleeping(self) -> bool:
+        from .ego import moonlark_main
+
+        return bool(moonlark_main.state.get("sleep_mode"))
+
+    async def is_cache_heartbeat_due(self, now: Optional[datetime] = None) -> bool:
+        """当前是否应该为 OpenAI 上下文发送缓存心跳
+
+        只在以下条件同时满足时触发：上下文至少发出过一次请求、距上次请求达到
+        heartbeat 间隔但没有超过预期 TTL、Moonlark 不在睡眠、没有正在处理/排队的
+        消息、上下文与 fetcher 空闲、且连续无新消息的 heartbeat 次数未达上限。
+        """
+        if not self.enabled:
+            return False
+        if self._heartbeat_scheduled or self._pending_note_cycle_scheduled:
+            return False
+        if self._pending_note_cycle_lock.locked():
+            return False
+        if self.openai_messages.context.locked or self.openai_messages.fetcher_lock.locked():
+            return False
+        if self._message_processing or self.session.message_queue:
+            return False
+        if self._is_moonlark_sleeping():
+            return False
+        provider = await get_model_provider(self.session.session_id)
+        if not uses_cache_heartbeat(provider):
+            return False
+        last_request = await self.openai_messages.context.last_request_time()
+        if last_request is None:
+            return False
+        now = now or datetime.now()
+        idle_seconds = (now - last_request).total_seconds()
+        if idle_seconds < OPENAI_HEARTBEAT_INTERVAL_SECONDS:
+            return False
+        # 已经超过预期 TTL：心跳来不及保鲜，等下一批消息来时重置上下文
+        if idle_seconds > OPENAI_CACHE_TTL_SECONDS:
+            return False
+        message_counter = int(getattr(self.session, "message_cache_counter", 0))
+        if message_counter != self._heartbeat_last_message_counter:
+            self._heartbeat_last_message_counter = message_counter
+            self._heartbeat_silent_count = 0
+        return self._heartbeat_silent_count < OPENAI_HEARTBEAT_MAX_SILENT_COUNT
+
+    async def maybe_start_cache_heartbeat(self) -> bool:
+        """满足条件时启动一次后台缓存心跳"""
+        if self._heartbeat_scheduled or not await self.is_cache_heartbeat_due():
+            return False
+        self._heartbeat_scheduled = True
+        self._heartbeat_task_handle = asyncio.create_task(self._run_cache_heartbeat_task())
+        return True
+
+    async def _run_cache_heartbeat_task(self) -> None:
+        try:
+            await self.run_cache_heartbeat()
+        finally:
+            self._heartbeat_scheduled = False
+
+    async def should_consolidate_memory_on_heartbeat(self) -> bool:
+        """本次 heartbeat 是否顺带做记忆整理
+
+        累计至少 ``PENDING_NOTE_MESSAGE_THRESHOLD`` 条真人消息时立即整理；消息较少
+        或还有未成功的待定笔记时，每 ``OPENAI_HEARTBEAT_MEMORY_EVERY`` 次 heartbeat
+        最多整理一次，避免每次 heartbeat 都要求模型整理记忆。
+        """
+        if self.pending_note_message_count >= self.PENDING_NOTE_MESSAGE_THRESHOLD:
+            return True
+        if self.pending_note_message_count <= 0 and not self.pending_notes:
+            return False
+        return self._heartbeat_since_memory >= OPENAI_HEARTBEAT_MEMORY_EVERY - 1
+
+    async def run_cache_heartbeat(self) -> bool:
+        """执行一次缓存 heartbeat（必要时合并记忆整理）
+
+        Returns:
+            是否成功完成一次发往 provider 的请求
+        """
+        if self._is_moonlark_sleeping():
+            return False
+        memory_succeeded = False
+        if await self.should_consolidate_memory_on_heartbeat():
+            # push_result=False：结果事件本身会进入上下文并重置「无新消息」计数，不能推
+            result = await self.run_pending_note_cycle(push_result=False)
+            memory_succeeded = result is not None
+        if not memory_succeeded:
+            ok = await self.openai_messages.run_cache_heartbeat()
+        else:
+            ok = True
+        if not ok:
+            return False
+        self._heartbeat_silent_count += 1
+        if memory_succeeded:
+            self._heartbeat_since_memory = 0
+        else:
+            self._heartbeat_since_memory += 1
+        return True
+
+    async def maybe_reset_expired_context(self, now: Optional[datetime] = None) -> bool:
+        """下一条消息到来时，如果 OpenAI 上下文已超过预期 TTL 就滑动窗口并重置
+
+        只在上下文从上次请求起一直安静（没有更新的消息进入上下文）时重置，避免把
+        排队/未处理的新消息一起丢掉；已有后台心跳调度或请求在跑时跳过。滑动窗口的
+        结果随后会被新 context 取代，但保留它符合「超过 TTL 后按旧策略清理一次再
+        重置」的约定。
+        """
+        if self._heartbeat_scheduled:
+            return False
+        provider = await get_model_provider(self.session.session_id)
+        if not uses_cache_heartbeat(provider):
+            return False
+        context = self.openai_messages.context
+        if context.locked or self.openai_messages.fetcher_lock.locked():
+            return False
+        if self._pending_note_cycle_scheduled or self._pending_note_cycle_lock.locked():
+            return False
+        last_request = await context.last_request_time()
+        if last_request is None:
+            return False
+        now = now or datetime.now()
+        if (now - last_request).total_seconds() <= OPENAI_CACHE_TTL_SECONDS:
+            return False
+        last_message = context.last_llm_message_time()
+        if last_message is not None and last_message > last_request:
+            return False
+        try:
+            await context.run_sliding_window(OPENAI_CACHE_TTL_SECONDS)
+        except Exception as e:
+            logger.warning(f"[Heartbeat] 会话 {self.session.session_id} TTL 过期后的滑动窗口失败: {e}")
+        try:
+            await self.openai_messages.reset_context()
+        except Exception as e:
+            logger.exception(f"[Heartbeat] 会话 {self.session.session_id} TTL 过期后重置上下文失败: {e}")
+            return False
+        self._heartbeat_silent_count = 0
+        self._heartbeat_since_memory = 0
+        logger.info(f"[Heartbeat] 会话 {self.session.session_id} 缓存已超过 TTL，已滑动窗口并重置上下文")
+        return True
 
     async def run_pending_note_cycle(
         self, push_result: bool = True, force_generate: bool = False
