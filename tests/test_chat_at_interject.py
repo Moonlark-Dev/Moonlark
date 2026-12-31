@@ -126,6 +126,8 @@ def _make_rules_self() -> SimpleNamespace:
     return SimpleNamespace(
         cold_until=datetime.now() + timedelta(seconds=3),
         openai_messages=openai_messages,
+        # 使用私聊会话，避开群聊用户消息数量的限制（本文件只验证冷却期规则）
+        session=SimpleNamespace(get_session_type=lambda: "private"),
     )
 
 
