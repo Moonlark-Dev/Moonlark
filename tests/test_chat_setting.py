@@ -76,7 +76,9 @@ def _make_handler(text: str, *, private: bool = False, qq: bool = False) -> Any:
     handler = CommandHandler(_RecordingMatcher(), bot, MagicMock(), Message(text), MagicMock(), "qq_10000", "10")
     handler.is_private_chat = private
     handler.group_config = SimpleNamespace(enabled=True, interaction_mode="standard", enhance=False)
-    handler.private_config = SimpleNamespace(enabled=True, stream=False, gal_mode=False) if private else None
+    handler.private_config = (
+        SimpleNamespace(enabled=True, stream=False, gal_mode=False, proactive_tier="standard") if private else None
+    )
     return handler
 
 
@@ -88,6 +90,13 @@ def _capture_qq_send(handler: Any) -> list[tuple[str, list[Any] | None]]:
 
     handler.send_qq_markdown = fake_send
     return sent
+
+
+def _patch_user_favorability(monkeypatch: pytest.MonkeyPatch, favorability: float) -> None:
+    async def fake_get_user(_user_id: str) -> Any:
+        return SimpleNamespace(get_fav=lambda: favorability)
+
+    monkeypatch.setattr("nonebot_plugin_larkuser.utils.user.get_user", fake_get_user)
 
 
 # ---------------------------------------------------------------------------
@@ -170,6 +179,7 @@ async def test_group_setting_panel_markdown_is_clickable_for_manager(monkeypatch
     assert '- 功能开关：<qqbot-cmd-input text="/chat setting switch" show="on" reference="false" />' in markdown
     assert '- 预设模式：<qqbot-cmd-input text="/chat setting mode" show="standard" reference="false" />' in markdown
     assert '- 回复增强：<qqbot-cmd-input text="/chat setting enhance" show="off" reference="false" />' in markdown
+    assert "主动私聊" not in markdown
     assert "点击设置项的值即可修改。" in markdown
 
 
@@ -212,7 +222,112 @@ async def test_private_setting_panel_lists_private_settings() -> None:
     assert '- 功能开关：<qqbot-cmd-input text="/chat setting switch" show="on" reference="false" />' in markdown
     assert '- 流式发送：<qqbot-cmd-input text="/chat setting stream" show="off" reference="false" />' in markdown
     assert '- 备选回复：<qqbot-cmd-input text="/chat setting gal_mode" show="off" reference="false" />' in markdown
+    assert (
+        '- 主动私聊：<qqbot-cmd-input text="/chat setting proactive" show="standard" reference="false" />' in markdown
+    )
     assert "预设模式" not in markdown
+
+
+async def test_private_setting_panel_defaults_proactive_tier() -> None:
+    """没有配置记录或旧数据未带档位时回退默认档，已有档位按当前值展示。"""
+    handler = _make_handler("setting", private=True)
+    handler.private_config = SimpleNamespace(enabled=True, stream=False, gal_mode=False, proactive_tier=None)
+    assert handler.get_setting_value("proactive") == "standard"
+
+    handler.private_config.proactive_tier = "more"
+    assert handler.get_setting_value("proactive") == "more"
+
+    handler.private_config = None
+    assert handler.get_setting_value("proactive") == "standard"
+
+
+async def test_setting_detail_wizard_proactive_lists_tiers() -> None:
+    handler = _make_handler("setting proactive", private=True, qq=True)
+    handler.private_config = SimpleNamespace(enabled=True, stream=False, gal_mode=False, proactive_tier="less")
+    sent = _capture_qq_send(handler)
+
+    with pytest.raises(_FinishedError):
+        await handler.handle_setting_detail("proactive", handler.get_setting_keys())
+
+    markdown = sent[0][0]
+    assert "## Chat 设置 · 主动私聊" in markdown
+    assert "> 当前值：less" in markdown
+    assert '- <qqbot-cmd-input text="/chat proactive more" show="more（更多）" reference="false" />' in markdown
+    assert '- <qqbot-cmd-input text="/chat proactive less" show="less（更少） · 当前" reference="false" />' in markdown
+    assert '- <qqbot-cmd-input text="/chat proactive standard" show="standard（标准）" reference="false" />' in markdown
+    assert '- <qqbot-cmd-input text="/chat proactive off" show="off（关闭）" reference="false" />' in markdown
+    assert '<qqbot-cmd-input text="/chat setting" show="返回设置" reference="false" />' in markdown
+
+
+async def test_setting_detail_wizard_proactive_text_fallback() -> None:
+    handler = _make_handler("setting proactive", private=True)
+
+    with pytest.raises(_FinishedError):
+        await handler.handle_setting_detail("proactive", handler.get_setting_keys())
+
+    text = handler.matcher.finished[0]
+    assert "Chat 设置 · 主动私聊" in text
+    assert "当前值：standard" in text
+    assert "more（更多）：/chat proactive more" in text
+    assert "standard（标准） · 当前：/chat proactive standard" in text
+    assert "使用 /chat setting 返回设置列表。" in text
+
+
+async def test_group_setting_rejects_proactive_detail(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_chat.matcher import chat
+
+    calls = _patch_finish(monkeypatch)
+    monkeypatch.setattr(chat, "is_group_manager", AsyncMock(return_value=True))
+    handler = _make_handler("setting proactive")
+
+    with pytest.raises(_FinishedError):
+        await handler.handle_setting_detail("proactive", handler.get_setting_keys())
+
+    assert calls == [("command.setting.invalid", ("proactive", "switch、mode、enhance"))]
+
+
+async def test_proactive_setting_option_persists_tier(monkeypatch: pytest.MonkeyPatch) -> None:
+    """设置向导生成的选项指令走 /chat proactive，能正常修改并落库。"""
+    from nonebot_plugin_chat.utils.setting import build_setting_option_command
+
+    command = build_setting_option_command("proactive", "less")
+    assert command == "chat proactive less"
+    handler = _make_handler(command.removeprefix("chat "), private=True)
+    handler.session = MagicMock()
+    handler.session.merge = AsyncMock()
+    handler.session.commit = AsyncMock()
+    _patch_user_favorability(monkeypatch, 0.4)
+    calls = _patch_finish(monkeypatch)
+
+    with pytest.raises(_FinishedError):
+        await handler.handle_proactive()
+
+    assert handler.private_config.proactive_tier == "less"
+    handler.session.merge.assert_awaited_once_with(handler.private_config)
+    handler.session.commit.assert_awaited_once()
+    assert calls == [("command.proactive.changed", ("less", "更少"))]
+
+
+async def test_proactive_setting_more_denied_for_low_favorability(monkeypatch: pytest.MonkeyPatch) -> None:
+    """设置向导中的 more 选项同样遵守好感度门槛，低好感度时拒绝且不写库。"""
+    from nonebot_plugin_chat.utils.setting import build_setting_option_command
+
+    command = build_setting_option_command("proactive", "more")
+    assert command == "chat proactive more"
+    handler = _make_handler(command.removeprefix("chat "), private=True)
+    handler.session = MagicMock()
+    handler.session.merge = AsyncMock()
+    handler.session.commit = AsyncMock()
+    _patch_user_favorability(monkeypatch, 0.3)
+    calls = _patch_finish(monkeypatch)
+
+    with pytest.raises(_FinishedError):
+        await handler.handle_proactive()
+
+    assert handler.private_config.proactive_tier == "standard"
+    handler.session.merge.assert_not_awaited()
+    handler.session.commit.assert_not_awaited()
+    assert calls == [("command.proactive.more_denied", (301,))]
 
 
 async def test_setting_detail_wizard_markdown_lists_options(monkeypatch: pytest.MonkeyPatch) -> None:

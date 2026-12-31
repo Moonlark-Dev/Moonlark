@@ -17,17 +17,14 @@
 
 from typing import TYPE_CHECKING, Literal, Optional
 
-from nonebot_plugin_openai.utils.message import generate_message, get_message, get_messages
 from nonebot_plugin_openai.utils.functions import create_function_list
 from nonebot_plugin_openai.utils.image_generation import generate_image
-from nonebot_plugin_openai.utils.chat import fetch_message
 from nonebot_plugin_alconna import UniMessage
 from nonebot.log import logger
 from ..config import config
 from ..enums import MoodEnum
 from ..lang import lang
-from nonebot_plugin_openai.types import AsyncFunction, FunctionParameter, FunctionParameterWithEnum
-from nonebot.adapters.onebot.v11 import Bot as OB11Bot
+from nonebot_plugin_openai.types import AsyncFunction
 from nonebot_plugin_larkutils.jrrp import get_luck_value
 from nonebot_plugin_bag.utils.item import get_bag_items
 from nonebot_plugin_items.base.gift import GiftItem
@@ -44,7 +41,6 @@ from .tools import (
     vm_send_input,
     vm_stop_task,
     is_vm_available,
-    fetch_history_messages,
     get_weather,
     download_image,
     ImageDownloadError,
@@ -253,13 +249,18 @@ class ToolManager:
         return "\n".join(lines)
 
     async def change_sleep_status(
-        self, deal_type: Literal["ready", "delay"], delay_minutes: Optional[int] = None, reason: Optional[str] = None
+        self,
+        deal_type: Literal["ready", "delay"],
+        delay_minutes: Optional[int] = None,
+        reason: Optional[str] = None,
     ) -> str:
         """修改睡觉状态，委托给session处理"""
         if self.processor is None:
             raise RuntimeError("processor is None")
         return await self.processor.session.change_sleep_status(
-            deal_type=deal_type, delay_minutes=delay_minutes, reason=reason
+            deal_type=deal_type,
+            delay_minutes=delay_minutes,
+            reason=reason,
         )
 
     async def apply_unlimited_tokens(self, reason: str, message_count: int) -> str:
@@ -277,11 +278,18 @@ class ToolManager:
         tools = []
         emoji_id_table = None
         processor = self.processor
+        # 私聊会话也走 mode="group" 的工具列表（群聊工具一并注册），工具简介需要知道
+        # 当前是不是私聊，才能渲染出与场景相符的文案。拿不到会话类型时按群聊处理。
+        is_private = False
+        if processor is not None:
+            get_session_type = getattr(processor.session, "get_session_type", None)
+            if get_session_type is not None:
+                is_private = get_session_type() == "private"
 
         # === 通用工具 ===
 
         # browse_webpage
-        tools.append(self.browse_webpage)
+        tools.append(self.browse_webpage)  # ruff: ignore[repeated-append]
 
         # web_search
         tools.append(self.web_search)
@@ -291,7 +299,7 @@ class ToolManager:
             tools.append(self.get_weather)
 
         # request_wolfram_alpha
-        tools.append(request_wolfram_alpha)
+        tools.append(request_wolfram_alpha)  # ruff: ignore[repeated-append]
 
         # search_abbreviation
         tools.append(self.search_abbreviation)
@@ -305,7 +313,7 @@ class ToolManager:
         # VM tools (如果可用)
         if mode == "agent" and is_vm_available():
             # vm_create_task
-            tools.append(self.vm_create_task)
+            tools.append(self.vm_create_task)  # ruff: ignore[repeated-append]
 
             # vm_get_task_state
             tools.append(self.vm_get_task_state)
@@ -329,7 +337,7 @@ class ToolManager:
                 tools.append(self.request_image)
             else:
                 tools.append(processor.query_image)
-            tools.append(processor.send_message)
+            tools.append(processor.send_message)  # ruff: ignore[repeated-append]
 
             # delete_message：说错话时撤回自己刚发的消息（并退还 Token）；
             # 群管理功能开启后也可撤回群成员的消息
@@ -338,15 +346,15 @@ class ToolManager:
             # 群管理工具：仅在群管理功能开启且 Moonlark 是管理员时可用
             admin_enabled = False
             try:
-                admin_enabled = await processor._is_admin_feature_enabled()
+                admin_enabled = await processor._is_admin_feature_enabled()  # ruff: ignore[private-member-access]
             except Exception as e:
                 logger.debug(f"[Chat] 检查群管理功能开关失败: {e}")
             if admin_enabled:
-                tools.append(self.mute_member)
+                tools.append(self.mute_member)  # ruff: ignore[repeated-append]
                 tools.append(self.unmute_member)
 
             # leave_for_a_while
-            tools.append(processor.leave_for_a_while)
+            tools.append(processor.leave_for_a_while)  # ruff: ignore[repeated-append]
 
             # get_note_poster
             tools.append(self.push_note)
@@ -389,11 +397,8 @@ class ToolManager:
             # change_sleep_status
             tools.append(self.change_sleep_status)
 
-            # query_history_message
-            tools.append(self.query_history_message)
-
-            # recall_global_events
-            tools.append(self.recall_global_events)
+            # query_memory
+            tools.append(self.query_memory)
 
             # Conditional tools
             if processor and processor.session.is_napcat_bot():
@@ -404,7 +409,12 @@ class ToolManager:
             else:
                 emoji_id_table = None
 
-        return await create_function_list(tools, emoji_table=emoji_id_table)
+        return await create_function_list(
+            tools,
+            emoji_table=emoji_id_table,
+            is_private=is_private,
+            is_group_session=not is_private,
+        )
 
     async def mute_member(self, nickname: str, duration_minutes: int = 10) -> str:
         """禁言群成员（仅群管理功能开启时注册为可用工具）"""
@@ -436,6 +446,7 @@ class ToolManager:
         success = await note_manager.delete_note(note_id)
         if not success:
             return await self.text("note.remove_not_found", note_id)
+        return None
 
     async def _validate_note_subject(self, note_type: str, subject: str) -> Optional[str]:
         """校验中心词：必填；用户画像类笔记必须使用当前会话中的用户昵称"""
@@ -453,7 +464,10 @@ class ToolManager:
         return None
 
     async def push_note(
-        self, text: str, expire_hours: Optional[float] = None, keywords: Optional[str] = None
+        self,
+        text: str,
+        expire_hours: Optional[float] = None,
+        keywords: Optional[str] = None,
     ) -> Optional[str]:
         # Get the note manager for this context
         if self.processor is None:
@@ -480,6 +494,7 @@ class ToolManager:
         record = getattr(self.processor, "record_memory_round_note", None)
         if callable(record):
             record(note)
+        return None
 
     async def apply_pending_note(self, note_id: int) -> str:
         """应用一条待定笔记到永久存储
@@ -530,57 +545,20 @@ class ToolManager:
 
         return await self.text("pending_note.applied", note_id, content)
 
-    async def recall_global_events(self) -> str:
-        from ..core.session import groups
+    async def query_memory(
+        self,
+        query: str,
+        range: Optional[int] = None,  # ruff: ignore[builtin-parameter-shadowing]
+    ) -> str:
+        """检索 Moonlark 的记忆（note、会话 topic/事件、博客、聊天记录等）
 
-        result_parts = []
+        Args:
+            query: 需要查询的内容
+            range: 查询的天数范围，可选；不传时不限制（博客默认回看 5 天）
 
-        current_session_id = self.processor.session.session_id
-
-        # 收集其他会话的最近消息作为上下文
-        other_sessions_text = []
-        for session_id, session in groups.items():
-            if session_id == current_session_id:
-                continue
-            session_name = await session.get_session_name()
-            recent = await session.get_cached_messages_string(length=20, include_self_message=True)
-            if recent:
-                other_sessions_text.append(f"会话 {session_name}:\n{recent}")
-
-        if other_sessions_text:
-            combined = "\n\n---\n\n".join(other_sessions_text)
-            try:
-                messages = await get_messages(
-                    "recall_global_events",
-                    chat_history=combined,
-                )
-                summary = await fetch_message(
-                    messages=messages,
-                    identify="Recall Global Events",
-                    reasoning_effort="low",
-                )
-                result_parts.append("其他会话的事件摘要:\n" + summary)
-            except Exception as e:
-                logger.warning(f"[ToolManager] 全局事件摘要失败: {e}")
-                result_parts.append("其他会话中暂时没有值得注意的事件。")
-        else:
-            result_parts.append("其他会话中暂无消息。")
-
-        return "\n\n".join(result_parts)
-
-    async def query_history_message(self, query: str) -> str:
+        Returns:
+            受理提示；检索结果会由后端的 MemoryQueryAgent 在完成后以事件推送回来
+        """
         if self.processor is None:
             raise RuntimeError("processor is None")
-
-        # 拉取历史消息作为上下文
-        context = await fetch_history_messages(group_id=self.processor.session.session_id)
-        if not context:
-            return "历史消息库为空，无法查询。"
-
-        # 使用 get_messages 一次性加载 system 和 user prompt
-        messages = await get_messages(
-            "query_history",
-            context=context,
-            query=query,
-        )
-        return await fetch_message(messages=messages, identify="Query History Message")
+        return await self.processor.memory_query_agent.query_memory(query, range)

@@ -9,7 +9,7 @@
 
 import asyncio
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Iterable, Optional
 
 from nonebot import logger
 from nonebot_plugin_apscheduler import scheduler
@@ -50,8 +50,19 @@ class MoonlarkMain:
         scheduler.scheduled_job("cron", hour=2, minute=0, id="blog_writer_daily")(self.run_before_sleep)
         scheduler.scheduled_job("cron", hour=2, minute=0, id="blog_writer_daily")(self.run_before_sleep)
 
-    async def get_relevant_notes(self) -> str:
-        from ...utils.note_manager import NoteManager
+    async def get_relevant_notes(
+        self,
+        context_text: Optional[str] = None,
+        candidate_nicknames: Optional[Iterable[str]] = None,
+    ) -> str:
+        """获取跨会话备忘录文本
+
+        不传 ``context_text`` 时返回全部非私密备忘录（planner 等使用）。传入时按主动私聊
+        决策的规则筛选：``context_text`` 是发给决策的上下文（不含 system 消息），
+        ``candidate_nicknames`` 是本次候选人昵称，规则见
+        :func:`nonebot_plugin_chat.utils.note_manager.note_matches_proactive_chat`。
+        """
+        from ...utils.note_manager import NoteManager, note_matches_proactive_chat
 
         try:
             note_manager = NoteManager("moonlark_main")
@@ -59,6 +70,10 @@ class MoonlarkMain:
 
             if not notes:
                 return "暂无备忘录。"
+
+            if context_text is not None:
+                candidates = list(candidate_nicknames or ())
+                notes = [note for note in notes if note_matches_proactive_chat(note, context_text, candidates)]
 
             lines = []
             for note in notes:

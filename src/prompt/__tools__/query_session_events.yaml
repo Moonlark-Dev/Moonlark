@@ -1,0 +1,16 @@
+description: |
+  查询某个会话在某个时间范围内的所有事件摘要（包含话题与事件列表）。
+  当需要回顾某个会话近期发生了什么、确认话题的时间线时使用。
+parameters:
+  - name: session_id
+    description: "会话 ID，例如 qq_xxx。"
+    type: string
+    required: true
+  - name: start_date
+    description: "开始日期，格式 YYYY-MM-DD；不传时默认最近 7 天。"
+    type: string
+    required: false
+  - name: end_date
+    description: "结束日期，格式 YYYY-MM-DD；不传时默认为今天。"
+    type: string
+    required: false

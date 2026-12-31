@@ -68,11 +68,21 @@
   出现 `trigger_type=all` 的消息或事件，整队移交给 message queue 的缓冲队列，
   message queue 每轮请求先提交完整消息列表、再拉取该队列的增量消息（拉取即写入
   context）。请求结束后 processor 缓冲队列的剩余消息全部加入 context。
-- **滑动窗口**：距离上一次请求（最后一条带 `request_id` 的消息）超过 10 分钟时，
-  从新到旧遍历 block，用 Decisions API 判断某个 block 的事件是否仍出现在最新 block 的事件中，
-  不再相关则删除该 block 及其之前的全部消息并更新 meta；最新 block 永不删除。
+- **滑动窗口（仅 Gemini）**：Gemini 的前缀缓存约 5 分钟过期，距离上一次请求超过
+  5 分钟时，从新到旧遍历 block，用 Decisions API 判断某个 block 的事件是否仍出现在最新
+  block 的事件中，不再相关则删除该 block 及其之前的全部消息并更新 meta；最新 block
+  永不删除。OpenAI 路径不再按空闲时长裁剪上下文，改为下面的缓存 heartbeat。
+- **缓存 heartbeat（仅 OpenAI）**：按 AxonHub 实测的 OpenCode Go / DeepSeek V4.1 Flash
+  预期 TTL 60 分钟，在距上次请求 20 分钟时发送一次心跳请求，复用当前上下文的完整
+  前缀、工具定义和 `trace_id`（即网关的 `X-Opencode-Session`），只追加一条要求不回复的
+  user 消息并限制输出 token，因此请求本身不会写回上下文。连续 3 次没有新消息的
+  heartbeat 后停止；Moonlark 睡眠或上下文从未发出过请求时不发。累计 20 条真人消息、
+  或每 3 次 heartbeat 时，记忆整理会合并进当次 heartbeat（不再额外单独发请求）。
+  超过 60 分钟 TTL 后下一条消息到来时，先按旧策略滑动窗口再重置上下文（新
+  `context_index`）；如果上次请求之后已有新消息/事件进入上下文则不会重置，避免丢消息。
 - **归档**：每天 7:00 把最后一条消息超过三天的 context 从数据库搬到 LocalStore 的
-  json（`core/context_archive.py`）。
+  json（`core/context_archive.py`），并直接删除早于该截止时刻创建的 `SessionEvent`
+  会话事件摘要。
 
 ### Token Bucket 流控
 
@@ -123,6 +133,7 @@ is_truncated = await self.check_message_truncated()
 | `resolve_b23_url` | B站短链解析 |
 | `vm_*` | 虚拟机操作（沙箱执行） |
 | `StickerTools` | 表情包推荐和发送 |
+| `query_memory` | 异步检索 note、会话 topic/事件、博客与聊天记录（`MemoryQueryAgent`） |
 
 工具按场景选择：`group` 模式用于群聊回复，`agent` 模式用于 AI Agent 自主推理。
 
@@ -140,6 +151,13 @@ receipt = await ai_agent.ask_ai(query)  # 立即返回受理提示，研究在�
 `ask_ai` 是完全异步的工具：调用后立即返回一条「已转入后台」的受理提示，研究任务在后台继续执行；
 处理完成后（失败时同样）通过触发类型为 `all` 的事件向会话汇报结果。
 同一个 `query` 在完成前重复调用会复用已有任务，不会重复消耗 API。
+
+`MemoryQueryAgent`（`utils/memory_query_agent.py`）是 `query_memory` 工具的后端，同样采用
+异步受理 + 事件汇报。它会先收集当前时间、按查询召回的 note、query 命中关键词索引的 note、
+各会话最近的 topic（带 `context_id` / `block_id`，并做相似话题去重）以及时间范围内（默认 5 天）
+的博客标题，再按需调用 `search_notes_by_keyword`、`get_blog_by_id`、`get_block_messages`、
+`search_web`（仅用于不理解的概念或新闻）和 `query_session_events` 补充信息，最终生成给 Moonlark
+看的检索结论。`SessionEvent` 从本次改动起记录 `context_index`，以便精确定位 topic 所属的 block。
 
 ### 意识系统（Ego）
 
@@ -244,9 +262,9 @@ Image Describe 等辅助调用同样如此。
 
 Gemini 模式下还有两处差异（分会话设置同理）：
 
-- **block 选择的等待时间缩短到 5 分钟**：`ChatContext.run_sliding_window` 的
-  `idle_seconds` 由 `utils/provider.py` 按该会话当前的 Provider 给出（Gemini 前缀缓存约
-  5 分钟过期，OpenAI 约 10 分钟），缓存过期后才会清理不再相关的历史 block；
+- **block 选择的等待时间缩短到 5 分钟**：Gemini 仍按 `ChatContext.run_sliding_window`
+  在 5 分钟空闲后清理不再相关的历史 block；OpenAI 路径不做滑动窗口，而是在 20 分钟
+  空闲时发送 cache heartbeat（预期 TTL 60 分钟，Gemini 不发送 heartbeat）；
 - **图片被拦截后自动替换重试**：Gemini 返回 `IMAGE_SAFETY` / `SAFETY` /
   `PROHIBITED_CONTENT` 等拦截结果时，`MessageQueue.handle_blocked_images` 会把这些图片
   交给 OpenAI 插件的 Image Describe 模型总结成文字，替换掉请求里的图片与本地的上下文

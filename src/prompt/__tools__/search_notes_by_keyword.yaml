@@ -1,0 +1,8 @@
+description: |
+  使用关键词搜索 Moonlark 的 note。返回匹配笔记的 ID、类型、中心词、关键词、内容与所属会话。
+  当你知道想查找的关键词，或初始上下文中列出的 note 不够详细时使用。
+parameters:
+  - name: keyword
+    description: "要搜索的关键词，可用空格分隔多个词。"
+    type: string
+    required: true

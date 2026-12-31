@@ -2,7 +2,9 @@
 
 每天上午 7:00 由 ``core/session/__init__.py`` 的定时任务调用。最后一条消息超过
 三天（:data:`ARCHIVE_AFTER_DAYS`）的 context 会被从 ``nonebot_plugin_chat_contextmessage``
-删除，并以 json 的形式保存在 LocalStore 的数据目录下。
+删除，并以 json 的形式保存在 LocalStore 的数据目录下；同时直接删除早于同一截止时刻
+创建的 :class:`~nonebot_plugin_chat.models.SessionEvent` 条目，避免过期的会话事件
+摘要长期堆积。
 
 这个功能不属于 :class:`~nonebot_plugin_chat.core.context.ChatContext`：归档的对象是
 数据库里所有会话的所有 context，而 ChatContext 只关心自己那一个。
@@ -22,7 +24,7 @@ from nonebot.log import logger
 from nonebot_plugin_orm import get_session
 from sqlalchemy import delete, func, select
 
-from ..models import ChatContextMessage
+from ..models import ChatContextMessage, SessionEvent
 
 # 最后一条消息超过该天数的 context 会被归档
 ARCHIVE_AFTER_DAYS = 3
@@ -38,6 +40,8 @@ class ContextArchiveResult:
 
     archived: list[tuple[str, int]] = field(default_factory=list)
     failed: list[tuple[str, int]] = field(default_factory=list)
+    # 本次清理掉的过期会话事件条数
+    deleted_events: int = 0
 
     @property
     def archived_count(self) -> int:
@@ -131,6 +135,19 @@ async def _delete_context(session_id: str, context_index: int) -> None:
         await db_session.commit()
 
 
+async def _delete_expired_events(cutoff: datetime) -> int:
+    """删除早于 ``cutoff`` 创建的会话事件摘要，返回删除的条数
+
+    SessionEvent 没有记录 ``context_index``，而 ``block_id`` 在每个 context 里都从 1
+    重新计数，无法按 block 精确对应到被归档的 context；会话事件只在归档阈值（默认
+    三天）内被 Chat 使用，因此按创建时间清理早于归档截止时刻的条目。
+    """
+    async with get_session() as db_session:
+        result = await db_session.execute(delete(SessionEvent).where(SessionEvent.created_at < cutoff))
+        await db_session.commit()
+    return int(result.rowcount or 0)
+
+
 async def archive_context(session_id: str, context_index: int) -> Optional[object]:
     """把单个 context 归档到本地 json 并从数据库删除
 
@@ -156,7 +173,7 @@ async def archive_context(session_id: str, context_index: int) -> Optional[objec
 
 
 async def archive_expired_contexts(now: Optional[datetime] = None) -> ContextArchiveResult:
-    """归档所有最后一条消息超过三天的 context"""
+    """归档所有最后一条消息超过三天的 context，并清理过期的会话事件"""
     cutoff = (now or datetime.now()) - timedelta(days=ARCHIVE_AFTER_DAYS)
     result = ContextArchiveResult()
     active = await _active_context_indexes()
@@ -173,4 +190,10 @@ async def archive_expired_contexts(now: Optional[datetime] = None) -> ContextArc
         if path is not None:
             result.archived.append((session_id, context_index))
             logger.info(f"[ContextArchive] 已归档 {session_id} 的 context {context_index} -> {path}")
+    try:
+        result.deleted_events = await _delete_expired_events(cutoff)
+    except Exception as e:
+        logger.exception(f"[ContextArchive] 清理过期会话事件失败: {e}")
+    if result.deleted_events:
+        logger.info(f"[ContextArchive] 已删除 {result.deleted_events} 条过期会话事件")
     return result

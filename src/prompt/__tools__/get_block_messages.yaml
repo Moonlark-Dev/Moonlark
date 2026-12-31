@@ -1,0 +1,16 @@
+description: |
+  根据会话 ID、上下文 ID（context_id）和 block ID 获取一个 Block 内的消息列表。
+  当初始上下文中的 topic 指向某个 block，或需要核对某个会话的具体聊天内容时使用。
+parameters:
+  - name: session_id
+    description: "会话 ID，例如 qq_xxx。"
+    type: string
+    required: true
+  - name: context_id
+    description: "上下文 ID（context_index），例如 12。"
+    type: integer
+    required: true
+  - name: block_id
+    description: "Block ID，例如 3。"
+    type: integer
+    required: true

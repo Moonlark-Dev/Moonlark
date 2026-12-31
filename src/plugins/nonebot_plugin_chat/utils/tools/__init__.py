@@ -28,7 +28,25 @@ from .vm import (
     is_vm_configured,
 )
 from .bilibili import describe_bilibili_video, resolve_b23_url
-from .query_history import fetch_history_messages
 from .weather import get_weather
 from .image import download_image, ImageDownloadError
 from .tarot import draw_tarot_cards
+
+__all__ = [
+    "ImageDownloadError",
+    "browse_webpage",
+    "describe_bilibili_video",
+    "download_image",
+    "draw_tarot_cards",
+    "get_weather",
+    "is_vm_available",
+    "is_vm_configured",
+    "request_wolfram_alpha",
+    "resolve_b23_url",
+    "search_abbreviation",
+    "vm_create_task",
+    "vm_get_task_state",
+    "vm_send_input",
+    "vm_stop_task",
+    "web_search",
+]
