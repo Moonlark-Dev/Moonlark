@@ -277,6 +277,13 @@ class ToolManager:
         tools = []
         emoji_id_table = None
         processor = self.processor
+        # 私聊会话也走 mode="group" 的工具列表（群聊工具一并注册），工具简介需要知道
+        # 当前是不是私聊，才能渲染出与场景相符的文案。拿不到会话类型时按群聊处理。
+        is_private = False
+        if processor is not None:
+            get_session_type = getattr(processor.session, "get_session_type", None)
+            if get_session_type is not None:
+                is_private = get_session_type() == "private"
 
         # === 通用工具 ===
 
@@ -404,7 +411,12 @@ class ToolManager:
             else:
                 emoji_id_table = None
 
-        return await create_function_list(tools, emoji_table=emoji_id_table)
+        return await create_function_list(
+            tools,
+            emoji_table=emoji_id_table,
+            is_private=is_private,
+            is_group_session=not is_private,
+        )
 
     async def mute_member(self, nickname: str, duration_minutes: int = 10) -> str:
         """禁言群成员（仅群管理功能开启时注册为可用工具）"""

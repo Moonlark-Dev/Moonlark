@@ -13,6 +13,7 @@ from typing import Any, Callable
 import aiofiles
 import yaml
 from google.genai import types
+from jinja2 import Template
 from nonebot.compat import type_validate_python
 
 from ..types import (
@@ -51,6 +52,13 @@ def generate_function_list(func_index: dict[str, AsyncFunction]) -> list[types.T
     return [types.Tool(function_declarations=declarations)]
 
 
+def _render_description(text: str, use_jinja: bool, context: dict[str, Any]) -> str:
+    """渲染工具简介：显式启用标记的工具用 Jinja2 模板，其余维持 str.format"""
+    if use_jinja:
+        return Template(text).render(**context)
+    return text.format(**context)
+
+
 async def create_function_list(functions: list[Callable[..., Awaitable[Any]]], **kwargs) -> list[AsyncFunction]:
     func_list: list[AsyncFunction] = []
     for func in functions:
@@ -62,20 +70,20 @@ async def create_function_list(functions: list[Callable[..., Awaitable[Any]]], *
             if param.enum:
                 parameters[param.name] = FunctionParameterWithEnum(
                     type=param.type,
-                    description=param.description.format(**kwargs),
+                    description=_render_description(param.description, func_info.use_jinja, kwargs),
                     required=param.required,
                     enum=set(param.enum),
                 )
             else:
                 parameters[param.name] = FunctionParameter(
                     type=param.type,
-                    description=param.description.format(**kwargs),
+                    description=_render_description(param.description, func_info.use_jinja, kwargs),
                     required=param.required,
                 )
         func_list.append(
             AsyncFunction(
                 func=func,
-                description=func_info.description.format(**kwargs),
+                description=_render_description(func_info.description, func_info.use_jinja, kwargs),
                 parameters=parameters,
             )
         )
