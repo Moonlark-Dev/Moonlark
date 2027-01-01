@@ -46,6 +46,11 @@ class Config(BaseModel):
     # 用户主动私聊后的静默时长（小时）：在这段时间内不向其发起主动私聊，避免打扰；
     # 设为 0 或负数表示关闭该限制
     proactive_chat_user_active_cooldown_hours: float = 12.0
+    # 戳一戳冷却：同一会话在 poke_cooldown_seconds 秒内被戳时，窗口内第 n+1 次被戳
+    # 触发回复的概率为 poke_cooldown_decay ** n（第一次为 1）；窗口过后重新计数。
+    # poke_cooldown_seconds <= 0 或 poke_cooldown_decay >= 1 时关闭该冷却
+    poke_cooldown_seconds: float = 60.0
+    poke_cooldown_decay: float = 0.5
     # 主动私聊「继续聊」开关：对最近一段时间聊过较多内容的好友，用 Decisions API
     # 判断是否值得顺着刚才的话题再主动开口；这类主动私聊同样占用该时段的名额并计入冷却。
     # 默认开启
