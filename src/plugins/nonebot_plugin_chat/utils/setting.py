@@ -6,10 +6,9 @@ from typing import TYPE_CHECKING
 
 from nonebot.adapters.onebot.v11 import Bot as OB11Bot
 from nonebot.adapters.qq import Bot as QQBot
-from nonebot.log import logger
 from nonebot_plugin_larkutils.escape import escape_cmd_input
-from nonebot_plugin_qq_group import ensure_group_members, get_group_member
 
+from .group_admin import is_group_operator
 from .proactive import PROACTIVE_TIERS
 
 if TYPE_CHECKING:
@@ -54,42 +53,14 @@ def build_cmd_input(command: str, show: str) -> str:
 async def is_group_manager(bot: Bot, event: Event) -> bool:
     """判断群聊消息发送者是否为管理员或群主。
 
-    OneBot 直接读事件里的 ``sender.role``，拿不到时再查群成员信息；QQ 官方
-    适配器的群事件不带身份角色，改查群成员缓存（缺失时同步一次），
-    并用事件里的成员 openid 而非主账号 ID。
+    OneBot 直接读事件里的 ``sender.role``，QQ 官方适配器的群消息事件则自带
+    ``author.member_role``；事件里拿不到角色时再回退到平台接口，统一走
+    :func:`nonebot_plugin_chat.utils.group_admin.is_group_operator`。
+
+    不要改读 ``nonebot_plugin_qq_group`` 的群成员缓存：那里的成员由 lastseen
+    活跃记录生成，角色固定为 ``member``，无法区分管理员；群成员查询接口也只对
+    白名单机器人开放，不能作为权限判断的数据来源。
     """
-    if isinstance(bot, OB11Bot):
-        sender = getattr(event, "sender", None)
-        role = getattr(sender, "role", None)
-        if role in ("admin", "owner"):
-            return True
-        if role:
-            return False
-        group_id = getattr(event, "group_id", None)
-        if group_id is None:
-            return False
-        try:
-            user_id = event.get_user_id()
-            member_info = await bot.get_group_member_info(group_id=int(group_id), user_id=int(user_id))
-        except Exception as e:
-            logger.debug(f"获取 OneBot 群成员信息失败，无法判断管理权限: {e}")
-            return False
-        return member_info.get("role") in ("admin", "owner")
-    if isinstance(bot, QQBot):
-        group_openid = getattr(event, "group_openid", None)
-        if not isinstance(group_openid, str) or not group_openid:
-            return False
-        try:
-            member_openid = event.get_user_id()
-        except (ValueError, NotImplementedError):
-            return False
-        try:
-            member = await get_group_member(group_openid, member_openid)
-            if member is None:
-                members = await ensure_group_members(bot, group_openid)
-                member = next((item for item in members if item.member_openid == member_openid), None)
-        except Exception as e:
-            logger.debug(f"获取 QQ 官方群成员信息失败，无法判断管理权限: {e}")
-            return False
-        return member is not None and member.role in ("admin", "owner")
+    if isinstance(bot, (OB11Bot, QQBot)):
+        return await is_group_operator(event, bot)
     return False
