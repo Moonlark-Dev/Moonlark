@@ -136,6 +136,12 @@ class ResolveError(Exception):
     """DNS 解析失败（或超时），无法判定目标是否内网"""
 
 
+# glibc 对每个 nameserver 的默认超时为 5 秒：一旦首个 nameserver 无响应，
+# 需要等满 5 秒才会切到下一个。这里必须明显大于单个 nameserver 的超时，
+# 否则 DNS 服务器短暂抖动就会把正常公网域名判成解析失败。
+_RESOLVE_TIMEOUT_SECONDS = 10
+
+
 async def resolve_internal(parsed_url: ParseResult) -> bool:
     """
     检测URL是否指向内网地址（含 DNS 解析后的结果）
@@ -169,9 +175,12 @@ async def resolve_internal(parsed_url: ParseResult) -> bool:
     try:
         infos = await asyncio.wait_for(
             loop.getaddrinfo(hostname, None, type=socket.SOCK_STREAM),
-            timeout=5,
+            timeout=_RESOLVE_TIMEOUT_SECONDS,
         )
-    except (OSError, asyncio.TimeoutError) as e:
+    except asyncio.TimeoutError as e:
+        # 超时与「域名不存在」区分开，避免排查时只看到笼统的失败文案
+        raise ResolveError(f"DNS resolution timed out after {_RESOLVE_TIMEOUT_SECONDS}s") from e
+    except OSError as e:
         # 域名无法解析或解析超时：拒绝访问，但要与「确实是内网」区分开
         raise ResolveError(str(e) or "DNS resolution failed") from e
 

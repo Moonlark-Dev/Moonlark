@@ -1,6 +1,7 @@
 import asyncio
 import socket
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlparse
 
@@ -154,8 +155,30 @@ async def test_resolve_internal_raises_on_dns_timeout() -> None:
     from nonebot_plugin_larkutils.url_validator import ResolveError, resolve_internal
 
     with patch("asyncio.wait_for", new=AsyncMock(side_effect=asyncio.TimeoutError())):
-        with pytest.raises(ResolveError):
+        with pytest.raises(ResolveError, match="timed out"):
             await resolve_internal(urlparse("http://example.com/"))
+
+
+@pytest.mark.asyncio
+async def test_resolve_internal_timeout_allows_nameserver_failover() -> None:
+    """超时必须大于 glibc 单个 nameserver 的默认 5 秒，否则首个 DNS 抖动即失败"""
+    from nonebot_plugin_larkutils.url_validator import resolve_internal
+
+    loop = asyncio.get_running_loop()
+    captured: dict[str, float | None] = {}
+
+    async def fake_wait_for(awaitable: Any, **kwargs: Any) -> list[tuple]:
+        captured["timeout"] = kwargs.get("timeout")
+        awaitable.close()
+        return _infos("93.184.216.34")
+
+    with (
+        patch.object(loop, "getaddrinfo", new=AsyncMock(return_value=_infos("93.184.216.34"))),
+        patch("asyncio.wait_for", new=fake_wait_for),
+    ):
+        assert await resolve_internal(urlparse("http://example.com/")) is False
+    assert captured["timeout"] is not None
+    assert captured["timeout"] > 5
 
 
 @pytest.mark.asyncio
