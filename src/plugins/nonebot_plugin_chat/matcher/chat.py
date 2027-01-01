@@ -161,10 +161,16 @@ class CommandHandler:
             await self.handle_on()
 
     async def get_setting_permission(self) -> bool:
-        """当前用户能否调整会话设置：私聊始终可以，群聊仅管理员或群主。"""
+        """当前用户能否调整会话设置：私聊始终可以，群聊仅管理员、群主或超级用户。"""
         if self.is_private_chat:
             return True
-        return await is_group_manager(self.bot, self.event)
+        if await is_group_manager(self.bot, self.event):
+            return True
+        try:
+            return await is_superuser(self.event, self.bot)
+        except Exception as e:
+            logger.debug(f"获取超级用户状态失败，无法判断设置权限: {e}")
+            return False
 
     async def require_setting_permission(self) -> None:
         if not await self.get_setting_permission():

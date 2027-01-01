@@ -126,31 +126,35 @@ async def test_is_group_manager_falls_back_to_onebot_member_info() -> None:
     bot.get_group_member_info.assert_awaited_once_with(group_id=123, user_id=456)
 
 
-async def test_is_group_manager_uses_qq_member_openid(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_is_group_manager_reads_qq_author_role() -> None:
     from nonebot.adapters.qq import Bot as QQBot
     from nonebot_plugin_chat.utils import setting as module
 
     bot = MagicMock(spec=QQBot)
-    event = SimpleNamespace(group_openid="group-openid", get_user_id=lambda: "member-openid")
-    spy = AsyncMock(return_value=SimpleNamespace(role="owner"))
-    monkeypatch.setattr(module, "get_group_member", spy)
+    bot.get_group_member = AsyncMock(side_effect=AssertionError("事件已有角色，不应再查询接口"))
+    for role, expected in (("admin", True), ("owner", True), ("member", False)):
+        event = SimpleNamespace(
+            group_openid="group-openid",
+            author=SimpleNamespace(member_role=role),
+            get_user_id=lambda: "member-openid",
+        )
+        assert await module.is_group_manager(bot, event) is expected
 
-    assert await module.is_group_manager(bot, event) is True
-    spy.assert_awaited_once_with("group-openid", "member-openid")
 
-
-async def test_is_group_manager_syncs_qq_members_on_cache_miss(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_is_group_manager_queries_qq_member_when_event_has_no_role() -> None:
     from nonebot.adapters.qq import Bot as QQBot
     from nonebot_plugin_chat.utils import setting as module
 
     bot = MagicMock(spec=QQBot)
-    event = SimpleNamespace(group_openid="group-openid", get_user_id=lambda: "member-openid")
-    monkeypatch.setattr(module, "get_group_member", AsyncMock(return_value=None))
-    ensure = AsyncMock(return_value=[SimpleNamespace(member_openid="member-openid", role="admin")])
-    monkeypatch.setattr(module, "ensure_group_members", ensure)
+    bot.get_group_member = AsyncMock(return_value=SimpleNamespace(member_role="admin"))
+    event = SimpleNamespace(
+        group_openid="group-openid",
+        author=SimpleNamespace(member_role=None),
+        get_user_id=lambda: "member-openid",
+    )
 
     assert await module.is_group_manager(bot, event) is True
-    ensure.assert_awaited_once_with(bot, "group-openid")
+    bot.get_group_member.assert_awaited_once_with(group_openid="group-openid", member_openid="member-openid")
 
 
 async def test_is_group_manager_rejects_unknown_adapter() -> None:
@@ -187,6 +191,7 @@ async def test_group_setting_panel_is_readonly_for_member(monkeypatch: pytest.Mo
     from nonebot_plugin_chat.matcher import chat
 
     monkeypatch.setattr(chat, "is_group_manager", AsyncMock(return_value=False))
+    monkeypatch.setattr(chat, "is_superuser", AsyncMock(return_value=False))
     handler = _make_handler("setting", qq=True)
     sent = _capture_qq_send(handler)
 
@@ -198,6 +203,22 @@ async def test_group_setting_panel_is_readonly_for_member(monkeypatch: pytest.Mo
     assert "- 预设模式：standard" in markdown
     assert "<qqbot-cmd-input" not in markdown
     assert "点击设置项的值即可修改。" not in markdown
+
+
+async def test_group_setting_panel_is_clickable_for_superuser(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nonebot_plugin_chat.matcher import chat
+
+    monkeypatch.setattr(chat, "is_group_manager", AsyncMock(return_value=False))
+    monkeypatch.setattr(chat, "is_superuser", AsyncMock(return_value=True))
+    handler = _make_handler("setting", qq=True)
+    sent = _capture_qq_send(handler)
+
+    with pytest.raises(_FinishedError):
+        await handler.handle_setting()
+
+    markdown = sent[0][0]
+    assert "权限检查：✅ 你是群管理员或群主，可以调整当前会话的设置。" in markdown
+    assert '- 功能开关：<qqbot-cmd-input text="/chat setting switch" show="on" reference="false" />' in markdown
 
 
 async def test_setting_values_fall_back_to_column_defaults() -> None:
@@ -373,6 +394,7 @@ async def test_setting_detail_denies_member(monkeypatch: pytest.MonkeyPatch) -> 
 
     calls = _patch_finish(monkeypatch)
     monkeypatch.setattr(chat, "is_group_manager", AsyncMock(return_value=False))
+    monkeypatch.setattr(chat, "is_superuser", AsyncMock(return_value=False))
     handler = _make_handler("setting mode", qq=True)
     sent = _capture_qq_send(handler)
 
@@ -428,6 +450,7 @@ async def test_overview_markdown_marks_non_manager(monkeypatch: pytest.MonkeyPat
     from nonebot_plugin_chat.matcher import chat
 
     monkeypatch.setattr(chat, "is_group_manager", AsyncMock(return_value=False))
+    monkeypatch.setattr(chat, "is_superuser", AsyncMock(return_value=False))
     handler = _make_handler("", qq=True)
     handler.group_config.enabled = False
     sent = _capture_qq_send(handler)
@@ -509,6 +532,7 @@ async def test_group_switch_requires_manager(monkeypatch: pytest.MonkeyPatch) ->
 
     calls = _patch_finish(monkeypatch)
     monkeypatch.setattr(chat, "is_group_manager", AsyncMock(return_value=False))
+    monkeypatch.setattr(chat, "is_superuser", AsyncMock(return_value=False))
     handler = _make_handler("switch", private=False)
     handler.group_config = SimpleNamespace(enabled=True, interaction_mode="standard", enhance=False)
     handler.merge_group_config = AsyncMock()
