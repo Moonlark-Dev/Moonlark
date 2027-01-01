@@ -3,6 +3,7 @@ import html
 import json
 import random
 import re
+import time
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, Optional
 
@@ -117,6 +118,8 @@ class MessageProcessor:
         self.STARTUP_RETRY_INTERVAL_SECONDS = 60
         self._last_startup_failure: Optional[datetime] = None
         self.consecutive_message_count = 0
+        # 戳一戳冷却：记录当前会话最近被戳的时间戳（monotonic 秒）
+        self._recent_poke_timestamps: list[float] = []
         # Token bucket 相关属性
         self.token_bucket = TokenBucket(6, -2)
         # 被 @ / 重要事件触发的那一轮：首条不超过此长度的消息不计费，即使 Token 为负也放行
@@ -1532,7 +1535,18 @@ class MessageProcessor:
 
     async def handle_poke(self, operator_name: str, target_name: str, to_me: bool) -> None:
         if to_me:
-            await self.session.add_event(await self.session.text("prompt.poke.to_me", operator_name), "all")
+            now = time.monotonic()
+            probability = self.get_poke_trigger_probability(now)
+            triggered = probability >= 1.0 or random.random() < probability  # nosec B311
+            self.record_poke(now)
+            await self.session.add_event(
+                await self.session.text("prompt.poke.to_me", operator_name),
+                "all" if triggered else "none",
+            )
+            logger.debug(
+                f"戳一戳触发概率: {probability:.2%} (窗口内已戳 {len(self._recent_poke_timestamps)} 次), "
+                f"本次{'触发' if triggered else '不触发'}响应",
+            )
             self.token_bucket.add(0.5)
             # 注意：由于现在事件是异步处理的，blocked 标志不再需要在 poke 中设置
             # 事件会在 get_message 中被处理并直接生成回复
@@ -1545,6 +1559,32 @@ class MessageProcessor:
                 ),
                 "probability",
             )
+
+    def _prune_recent_poke_timestamps(self, now: float) -> None:
+        """移除超出冷却窗口的戳一戳记录"""
+        cutoff = now - config.poke_cooldown_seconds
+        self._recent_poke_timestamps = [timestamp for timestamp in self._recent_poke_timestamps if timestamp > cutoff]
+
+    def get_poke_trigger_probability(self, now: Optional[float] = None) -> float:
+        """计算本次戳一戳（指向机器人）触发回复的概率
+
+        同一会话冷却窗口内第一次被戳必定触发（概率 1），之后每次被戳概率乘以
+        ``config.poke_cooldown_decay``，超时记录自动过期。
+        """
+        if config.poke_cooldown_seconds <= 0:
+            return 1.0
+        now = time.monotonic() if now is None else now
+        self._prune_recent_poke_timestamps(now)
+        decay = min(max(config.poke_cooldown_decay, 0.0), 1.0)
+        return decay ** len(self._recent_poke_timestamps)
+
+    def record_poke(self, now: Optional[float] = None) -> None:
+        """记录一次指向机器人的戳一戳，用于同一会话的冷却判定"""
+        if config.poke_cooldown_seconds <= 0:
+            return
+        now = time.monotonic() if now is None else now
+        self._prune_recent_poke_timestamps(now)
+        self._recent_poke_timestamps.append(now)
 
     async def handle_reaction(
         self,
