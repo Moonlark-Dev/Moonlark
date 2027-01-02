@@ -39,8 +39,9 @@ GEMINI_SLIDING_WINDOW_IDLE_SECONDS = 300
 # OpenAI / OpenCode Go（deepseek-v4.1-flash）的期望缓存 TTL 与 heartbeat 参数。
 # 2026-12-30/31 在 AxonHub 实测：同一 X-Opencode-Session 的前缀在 45~68 分钟空闲后
 # 仍有多次高命中，113 分钟以上均未命中；12~56 分钟偶发未命中（网关副本/驱逐波动）。
-# 取 60 分钟作为预期 TTL，每 20 分钟发一次心跳，连续 3 次无新消息后停止；记忆整理
-# 最多每 3 次 heartbeat 合并一次（不是每次 heartbeat 都要求整理）。
+# 取 60 分钟作为预期 TTL，每 20 分钟发一次心跳，连续 3 次无新消息（含发送失败）后
+# 停止；失败的心跳不刷新 TTL，但下一次尝试同样间隔一个周期，避免连接异常时高频重试。
+# 记忆整理最多每 3 次 heartbeat 合并一次（不是每次 heartbeat 都要求整理）。
 OPENAI_CACHE_TTL_SECONDS = 3600
 OPENAI_HEARTBEAT_INTERVAL_SECONDS = 1200
 OPENAI_HEARTBEAT_MAX_SILENT_COUNT = 3

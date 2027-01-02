@@ -34,6 +34,7 @@ def _make_processor(
     processor._heartbeat_silent_count = 0
     processor._heartbeat_last_message_counter = 0
     processor._heartbeat_since_memory = 0
+    processor._heartbeat_last_attempt_at = None
     processor._pending_note_cycle_scheduled = False
     processor._pending_note_cycle_lock = asyncio.Lock()
     processor._pending_note_cycle_task_handle = None
@@ -111,6 +112,47 @@ async def test_heartbeat_due_respects_sleep_busy_and_provider() -> None:
         processor._heartbeat_scheduled = False
 
     with _patch_provider(processor_module, "gemini"):
+        assert await processor_module.MessageProcessor.is_cache_heartbeat_due(processor, now) is False
+
+
+async def test_failed_heartbeat_backs_off_and_counts_toward_stop() -> None:
+    """心跳失败不更新 last_request_time，但重试要等一个 heartbeat 周期，并计入停止次数"""
+    import importlib
+
+    processor_module = importlib.import_module("nonebot_plugin_chat.core.processor")
+    now = datetime.now()
+    processor = _make_processor(last_request=now - timedelta(minutes=30))
+    processor.openai_messages.run_cache_heartbeat = AsyncMock(return_value=False)
+
+    assert await processor_module.MessageProcessor.run_cache_heartbeat(processor) is False
+    assert processor._heartbeat_silent_count == 1
+    assert processor._heartbeat_last_attempt_at is not None
+    processor.openai_messages.context.last_request_time = AsyncMock(return_value=now - timedelta(minutes=30))
+
+    with _patch_provider(processor_module, "openai"):
+        # 距离上次失败尝试不足 20 分钟：不重试
+        processor._heartbeat_last_attempt_at = now - timedelta(minutes=10)
+        assert await processor_module.MessageProcessor.is_cache_heartbeat_due(processor, now) is False
+
+        # 距上次尝试满 20 分钟且仍在 TTL 内：允许重试
+        processor._heartbeat_last_attempt_at = now - timedelta(minutes=20)
+        assert await processor_module.MessageProcessor.is_cache_heartbeat_due(processor, now) is True
+
+        # 连续 3 次尝试（成功或失败）后停止
+        processor._heartbeat_silent_count = 3
+        assert await processor_module.MessageProcessor.is_cache_heartbeat_due(processor, now) is False
+
+
+async def test_heartbeat_not_retried_after_ttl_expired() -> None:
+    """距最后一次成功请求超过 TTL 后不再重试心跳（即使上次尝试很近）"""
+    import importlib
+
+    processor_module = importlib.import_module("nonebot_plugin_chat.core.processor")
+    now = datetime.now()
+    processor = _make_processor(last_request=now - timedelta(minutes=61))
+    processor._heartbeat_last_attempt_at = now - timedelta(minutes=1)
+
+    with _patch_provider(processor_module, "openai"):
         assert await processor_module.MessageProcessor.is_cache_heartbeat_due(processor, now) is False
 
 

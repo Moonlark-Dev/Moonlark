@@ -148,6 +148,9 @@ class MessageProcessor:
         self._heartbeat_silent_count = 0
         self._heartbeat_last_message_counter = 0
         self._heartbeat_since_memory = 0
+        # 最近一次心跳**尝试**时间（成功或失败都记录）。失败不刷新 last_request_time，
+        # 但重试仍要间隔一个 heartbeat 周期，避免上游异常时每 15 秒重试形成风暴。
+        self._heartbeat_last_attempt_at: Optional[datetime] = None
 
     async def query_image(self, image_id: str, query_prompt: str) -> str:
         return await query_image_content(image_id, query_prompt, self.session.lang_str)
@@ -1695,11 +1698,15 @@ class MessageProcessor:
         if last_request is None:
             return False
         now = now or datetime.now()
-        idle_seconds = (now - last_request).total_seconds()
-        if idle_seconds < OPENAI_HEARTBEAT_INTERVAL_SECONDS:
+        # 已经超过预期 TTL：心跳来不及保鲜，等下一批消息来时重置上下文。
+        # 这里以最后一次**成功**请求为准，失败的心跳不会延长缓存寿命。
+        if (now - last_request).total_seconds() > OPENAI_CACHE_TTL_SECONDS:
             return False
-        # 已经超过预期 TTL：心跳来不及保鲜，等下一批消息来时重置上下文
-        if idle_seconds > OPENAI_CACHE_TTL_SECONDS:
+        # 失败的心跳不刷新 last_request_time，但同样要等一个 heartbeat 周期再重试，
+        # 否则上游 connection error 时会每 15 秒重试一次。
+        last_attempt = getattr(self, "_heartbeat_last_attempt_at", None)
+        reference_time = max(last_request, last_attempt) if last_attempt is not None else last_request
+        if (now - reference_time).total_seconds() < OPENAI_HEARTBEAT_INTERVAL_SECONDS:
             return False
         message_counter = int(getattr(self.session, "message_cache_counter", 0))
         if message_counter != self._heartbeat_last_message_counter:
@@ -1742,6 +1749,8 @@ class MessageProcessor:
         """
         if self._is_moonlark_sleeping():
             return False
+        # 尝试时间在发请求前记录：即使失败，下一次重试也要等一个 heartbeat 周期
+        self._heartbeat_last_attempt_at = datetime.now()
         memory_succeeded = False
         if await self.should_consolidate_memory_on_heartbeat():
             # push_result=False：结果事件本身会进入上下文并重置「无新消息」计数，不能推
@@ -1751,14 +1760,14 @@ class MessageProcessor:
             ok = await self.openai_messages.run_cache_heartbeat()
         else:
             ok = True
-        if not ok:
-            return False
+            logger.info(f"[Heartbeat] 会话 {self.session.session_id} 发送缓存心跳（合并记忆整理）")
+        # 失败也计入连续无新消息次数，避免上游异常时无限重试
         self._heartbeat_silent_count += 1
         if memory_succeeded:
             self._heartbeat_since_memory = 0
         else:
             self._heartbeat_since_memory += 1
-        return True
+        return ok
 
     async def maybe_reset_expired_context(self, now: Optional[datetime] = None) -> bool:
         """下一条消息到来时，如果 OpenAI 上下文已超过预期 TTL 就滑动窗口并重置
